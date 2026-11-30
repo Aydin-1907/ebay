@@ -38,6 +38,7 @@ from app.studio.schemas import (
     EntwurfOut,
     IdeeOut,
     IdeeStatusIn,
+    NachbauIn,
     LinkIn,
     LinkOut,
     MarktanalyseIn,
@@ -1149,6 +1150,69 @@ def radar_erzeugen(idee_id: int, body: RadarErzeugenIn | None = None,
     return {"design": DesignOut.model_validate(e["design"], from_attributes=True).model_dump(),
             "prompt": e["prompt"], "kosten_usd": e["kosten_usd"],
             "rest_budget_usd": e["rest_budget_usd"], "anbieter": e["anbieter"]}
+
+
+@router.get("/radar/nachbau/empfehlungen")
+def radar_nachbau_empfehlungen(anzahl: int | None = Query(None, ge=1, le=300),
+                               stufen: str = Query("frei"),
+                               anbieter: str = Query("openai", pattern="^(mock|openai|fal)$"),
+                               db: Session = Depends(get_db)) -> dict:
+    """Welche analysierten Funde nachgebaut wuerden - und was das kostet. Nur lesen."""
+    from app.studio.radar import nachbau
+
+    gewaehlt = tuple(s.strip() for s in stufen.split(",") if s.strip())
+    if not gewaehlt or any(s not in nachbau.STUFEN for s in gewaehlt):
+        raise HTTPException(status_code=422, detail=f"Stufen: {', '.join(nachbau.STUFEN)}")
+    e = nachbau.empfehlungen(db, anzahl=anzahl)
+    zu_analysieren = len(e["ohne_analyse"]) if anzahl is None else min(
+        len(e["ohne_analyse"]), anzahl * 3)
+    return {"vorlagen": [v.als_dict() for v in e["vorlagen"]],
+            "ausgeschlossen": e["ausgeschlossen"],
+            "ohne_analyse": len(e["ohne_analyse"]),
+            "kosten": nachbau.kosten_vorschau(vorlagen=len(e["vorlagen"]), stufen=gewaehlt,
+                                              anbieter=anbieter),
+            "kosten_analyse_usd": round(zu_analysieren * nachbau.ANALYSE_USD, 2),
+            "stand": nachbau.stand()}
+
+
+@router.post("/radar/nachbau", status_code=202)
+def radar_nachbau_starten(body: NachbauIn) -> dict:
+    """Sammellauf im Hintergrund: analysieren, empfehlen, erzeugen, nachlesen.
+
+    Kostet Geld - deshalb nur mit ``bestaetigt=true``, nachdem die Oberflaeche die
+    Summe aus ``/radar/nachbau/empfehlungen`` gezeigt hat.
+    """
+    from app.database import SessionLocal
+    from app.studio.radar import nachbau
+
+    if not body.bestaetigt:
+        raise HTTPException(status_code=400,
+                            detail="Erst die Kosten ansehen und dann bestaetigen.")
+    try:
+        return nachbau.starte(SessionLocal, idee_ids=body.idee_ids, anzahl=body.anzahl,
+                              stufen=tuple(body.stufen), anbieter=body.anbieter,
+                              bildordner=Path(get_settings().studio_image_dir),
+                              analysieren=body.analysieren)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.get("/radar/nachbau/stand")
+def radar_nachbau_stand() -> dict:
+    """Fortschritt des laufenden (oder letzten) Nachbau-Laufs."""
+    from app.studio.radar import nachbau
+
+    return nachbau.stand()
+
+
+@router.post("/radar/nachbau/abbrechen")
+def radar_nachbau_abbrechen() -> dict:
+    """Den Sammellauf nach dem aktuellen Motiv anhalten - Fertiges bleibt."""
+    from app.studio.radar import nachbau
+
+    return nachbau.abbrechen()
 
 
 @router.post("/radar/lauf")

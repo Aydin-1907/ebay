@@ -454,6 +454,10 @@ class Settings(BaseSettings):
     llm_provider: str = "openai"
     llm_api_key: str = ""
     llm_model: str = "gpt-4o-mini"
+    # Nachbau-Textkontrolle: liest den Spruch im fertigen Bild Buchstabe fuer Buchstabe.
+    # gpt-4o liest genauer als das guenstige Standardmodell (Erfahrung Druckhelden,
+    # 28.11.2026). Leer = ``llm_model``. Gilt nur bei LLM_PROVIDER=openai.
+    nachbau_lesemodell: str = "gpt-4o"
 
     # --- Belegablage ---
     invoice_storage: str = "local"

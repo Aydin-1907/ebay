@@ -445,6 +445,26 @@ class LLMClient(abc.ABC):
         return {"motiv": "", "text_woertlich": "", "farben": [], "effekte": [],
                 "sicher": False}
 
+    async def pruefe_spruch(self, *, zeilen: list[str], thema: str = "") -> dict:
+        """Ueber einen gelesenen Aufdruck nachdenken, offensichtliche Lesefehler korrigieren.
+
+        Fuer den Nachbau (``app/studio/radar/nachbau.py``): „EESTE MAMA" ist ein
+        Lesefehler, „BESTE MAMA" der Spruch. Wortspiele bleiben stehen.
+        Rueckgabe ``{zeilen, geaendert, grund}`` oder ``{"fehler": ...}``.
+        Default (Basis/Mock): unveraendert - es wird nichts erfunden.
+        """
+        return {"zeilen": list(zeilen), "geaendert": False, "grund": ""}
+
+    async def lies_motivtext(self, *, bild_uri: str) -> dict:
+        """Den Text eines fertigen Druckmotivs BUCHSTABENGETREU ablesen - auch Fehler.
+
+        Gegenprobe nach der Bilderzeugung: Bildmodelle verschreiben sich beim
+        Zeichnen („ICH CEH", „EESTE MAMA"). Rueckgabe ``{text}`` oder
+        ``{"fehler": ...}``. Default: nicht verfuegbar - der Nachbau gilt dann
+        als ungeprueft, nicht als richtig.
+        """
+        return {"fehler": "Bildanalyse nicht verfuegbar"}
+
     async def assess_images(self, *, product_title: str, image_urls: list[str]) -> dict:
         """KI-Bildbewertung (Vision): welches Produktbild eignet sich am besten als TITELBILD?
 
@@ -1247,6 +1267,17 @@ class _MotivBeschreibungSchema(BaseModel):
         "Revolver, aus deren Laeufen kleine Rauchwoelkchen steigen.'"))
     text_woertlich: str = Field(default="", description=(
         "Der Aufdruck WOERTLICH. Leer, wenn nichts sicher lesbar ist. Nie raten."))
+    figur: str = Field(default="", description=(
+        "Name der abgebildeten Figur und ihrer Serie/ihres Spiels, wenn SICHER "
+        "erkennbar, z.B. 'Ichigo Kurosaki (Bleach)' oder 'Esdeath (Akame ga Kill)'. "
+        "Leer, wenn nicht sicher. Nie raten."))
+    rueckseite: bool = Field(default=False, description=(
+        "true, wenn das Motiv auf dem RUECKEN des Kleidungsstuecks sitzt: das Foto "
+        "zeigt die Rueckenansicht oder traegt das Wort 'BACK'. Sonst false."))
+    sprache: str = Field(default="", description=(
+        "Sprache des aufgedruckten Textes: 'de' (deutsch), 'en' (englisch), "
+        "'andere' - oder leer, wenn kein Text zu sehen ist. Ein einzelner "
+        "Markenname zaehlt nicht als Text."))
     text_anordnung: str = Field(default="", description=(
         "WIE der Text sitzt: Zeilenzahl, ueber/unter/um das Motiv, gerade oder "
         "im Bogen, welches Wort am groessten."))
@@ -1442,6 +1473,28 @@ REGELN:
 Antworte ausschliesslich ueber das vorgegebene Schema, auf Deutsch."""
 
 
+class _SpruchSchema(BaseModel):
+    zeilen: list[str] = Field(description="Der Spruch Zeile fuer Zeile - korrigiert oder unveraendert.")
+    geaendert: bool = Field(default=False, description="true nur, wenn ein Lesefehler korrigiert wurde.")
+    grund: str = Field(default="", description="Was korrigiert wurde und warum. Leer, wenn nichts.")
+
+
+_SPRUCH_SYSTEM = """Du bekommst den Spruch eines T-Shirt-Aufdrucks, so wie eine Texterkennung ihn gelesen hat, Zeile fuer Zeile.
+Denk zuerst ueber den Text nach: Ergibt jedes Wort und der ganze Satz Sinn?
+Korrigiere NUR offensichtliche Lesefehler: vertauschte, fehlende oder falsche Buchstaben und falsch getrennte Woerter - z. B. 'EESTE MAMA' -> 'BESTE MAMA', 'ICH CEH' -> 'ICH GEH', 'NIE MALS' -> 'NIEMALS'.
+Lass alles stehen, was Absicht ist: Wortspiele ('ICH SCHAF DAS'), Umgangssprache und Dialekt ('MIR REICHT'S', 'ICH'S'), derbe Woerter, Lautmalerei ('MI MI MI'), englische Woerter, Spielereien mit Satzzeichen ('LADE.ZIELE.SCHIEBE.').
+Behalte Zeilenaufteilung, Gross-/Kleinschreibung und Reihenfolge. Uebersetze nie, ergaenze nichts, streiche nichts. Im Zweifel: unveraendert lassen."""
+
+
+class _MotivtextSchema(BaseModel):
+    text: str = Field(default="", description="Der gesamte Text im Bild, buchstabengetreu, Zeilen mit \\n getrennt.")
+
+
+_MOTIVTEXT_SYSTEM = """Lies den gesamten Text in diesem Druckmotiv ab - Buchstabe fuer Buchstabe, genau so, wie er gezeichnet ist.
+Korrigiere NICHTS: Steht dort 'EESTE' statt 'BESTE' oder 'CEH' statt 'GEH', schreibst du 'EESTE' bzw. 'CEH'. Ergaenze keine Woerter, die du nur vermutest.
+Zaehle Wiederholungen genau ('MI MI MI' ist nicht 'MI MI'). Zeilen trennst du mit \\n. Ist kein Text zu sehen, bleibt 'text' leer."""
+
+
 _IMAGE_ASSESS_SYSTEM = """Du bist Bild-Experte fuer einen deutschen eBay-Dropshipping-Shop. Du bekommst mehrere Produktfotos EINES Artikels, jeweils davor mit "Bild N:" (0-basiert) nummeriert. Bewerte fuer JEDES Bild, wie gut es sich als TITELBILD (Hauptbild im eBay-Suchergebnis) eignet.
 
 Ein starkes Titelbild:
@@ -1530,11 +1583,12 @@ class RealLLMClient(LLMClient):
             self._openai = openai.AsyncOpenAI(api_key=self.settings.llm_api_key or None)
         return self._openai
 
-    async def _lade_bilder(self, urls: list[str]) -> list[tuple[str, str]]:
+    async def _lade_bilder(self, urls: list[str], *, kante: int = 900) -> list[tuple[str, str]]:
         """Bilder herunterladen und als (Medientyp, base64) zurueckgeben.
 
         Ein nicht ladbares Bild wird uebersprungen, nicht zum Fehler gemacht -
-        drei von vier Fotos reichen fuer einen Aufdruck allemal.
+        drei von vier Fotos reichen fuer einen Aufdruck allemal. ``data:``-Adressen
+        (ein selbst erzeugtes Motiv) werden direkt gelesen, nicht geladen.
         """
         import base64
 
@@ -1543,6 +1597,16 @@ class RealLLMClient(LLMClient):
         raus: list[tuple[str, str]] = []
         async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as http:
             for u in urls:
+                if u.startswith("data:"):
+                    try:
+                        kopf, daten = u.split(",", 1)
+                        typ = kopf[5:].split(";")[0] or "image/png"
+                        roh, typ = self._verkleinere(base64.b64decode(daten), typ, kante)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("data-Bild nicht lesbar", extra={"error": str(exc)[:100]})
+                        continue
+                    raus.append((typ, base64.b64encode(roh).decode("ascii")))
+                    continue
                 try:
                     antwort = await http.get(u, headers={
                         # Ohne User-Agent liefert alicdn teils gar nichts aus.
@@ -1555,7 +1619,7 @@ class RealLLMClient(LLMClient):
                 typ = (antwort.headers.get("content-type") or "image/jpeg").split(";")[0]
                 if not typ.startswith("image/"):
                     typ = "image/jpeg"
-                roh, typ = self._verkleinere(antwort.content, typ)
+                roh, typ = self._verkleinere(antwort.content, typ, kante)
                 raus.append((typ, base64.b64encode(roh).decode("ascii")))
         return raus
 
@@ -1590,7 +1654,8 @@ class RealLLMClient(LLMClient):
             return roh, typ
 
     async def _parse_bilder(self, *, system: str, text: str, bild_urls: list[str],
-                            schema, max_tokens: int = 900):
+                            schema, max_tokens: int = 900, modell: str | None = None,
+                            kante: int = 900):
         """Ein Schema-Aufruf MIT BILDERN ueber den eingestellten Anbieter.
 
         Dasselbe Problem wie bei ``_parse_structured``, nur fuer Vision: Die
@@ -1608,10 +1673,12 @@ class RealLLMClient(LLMClient):
         # am 03.09.2026 auf 21 von 25 Bildern mit "Unable to download content
         # from the provided URL". Mit den Bytes im Aufruf faellt diese ganze
         # Fehlerquelle weg, und es funktioniert bei beiden Anbietern gleich.
-        geladen = await self._lade_bilder(bild_urls)
+        geladen = await self._lade_bilder(bild_urls, kante=kante)
         if not geladen:
             raise RuntimeError("Kein Bild ladbar")
 
+        # ``modell`` gilt nur fuer OpenAI: ein Modellname des einen Anbieters ist
+        # beim anderen ein 404.
         if getattr(self.settings, "llm_provider", "claude") == "openai":
             inhalt: list = [{"type": "text", "text": text}]
             for typ, roh in geladen:
@@ -1619,7 +1686,7 @@ class RealLLMClient(LLMClient):
                     "url": f"data:{typ};base64,{roh}"}})
             client = self._openai_client()
             resp = await client.beta.chat.completions.parse(
-                model=self.settings.llm_model,
+                model=modell or self.settings.llm_model,
                 messages=[{"role": "system", "content": system},
                           {"role": "user", "content": inhalt}],
                 response_format=schema,
@@ -2495,8 +2562,39 @@ class RealLLMClient(LLMClient):
             "ware_farbe": (p.ware_farbe or "").strip()[:60],
             "zielgruppe": (p.zielgruppe or "").strip()[:150],
             "thema": (p.thema or "").strip()[:80],
+            "figur": (getattr(p, "figur", "") or "").strip()[:120],
+            "rueckseite": bool(getattr(p, "rueckseite", False)),
+            "sprache": (getattr(p, "sprache", "") or "").strip().lower()[:10],
             "sicher": bool(p.sicher),
         }
+
+    async def pruefe_spruch(self, *, zeilen, thema=""):
+        text = "\n".join(str(z) for z in (zeilen or []))
+        user = (f"Thema: {thema}\n" if thema else "") + f"Spruch (Zeile fuer Zeile):\n{text}"
+        try:
+            p = await self._parse_structured(system=_SPRUCH_SYSTEM, user=user,
+                                             schema=_SpruchSchema, max_tokens=400)
+        except Exception as exc:  # noqa: BLE001 - ohne Pruefung bleibt der gelesene Spruch
+            logger.warning("pruefe_spruch failed", extra={"error": str(exc)[:150]})
+            return {"fehler": str(exc)[:400]}
+        neu = [z.strip() for z in (p.zeilen if p else []) if z and z.strip()]
+        if not neu:
+            return {"fehler": "Modell lieferte keine auswertbare Antwort"}
+        return {"zeilen": neu, "geaendert": bool(p.geaendert), "grund": (p.grund or "")[:300]}
+
+    async def lies_motivtext(self, *, bild_uri):
+        lesemodell = getattr(self.settings, "nachbau_lesemodell", "") or None
+        try:
+            p = await self._parse_bilder(
+                system=_MOTIVTEXT_SYSTEM, text="Lies den Text dieses Motivs ab.",
+                bild_urls=[bild_uri], schema=_MotivtextSchema, max_tokens=400,
+                modell=lesemodell, kante=1024)
+        except Exception as exc:  # noqa: BLE001 - nicht pruefbar ist nicht falsch
+            logger.warning("lies_motivtext failed", extra={"error": str(exc)[:150]})
+            return {"fehler": str(exc)[:400]}
+        if p is None:
+            return {"fehler": "Modell lieferte keine auswertbare Antwort"}
+        return {"text": (p.text or "").strip()}
 
     async def assess_images(self, *, product_title, image_urls):
         urls = [u for u in (image_urls or []) if u][:8]   # Deckel: max 8 Bilder pro Analyse

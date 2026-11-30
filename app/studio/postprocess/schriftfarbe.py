@@ -96,3 +96,209 @@ def dunkle_fassung(quelle: Path) -> Path:
     rgba[weiss, 0], rgba[weiss, 1], rgba[weiss, 2] = DUNKEL
     Image.fromarray(rgba, "RGBA").save(ziel, "PNG")
     return ziel
+
+
+# --------------------------------------------------------------------------
+# Fassung fuer helle Ware - nur die SCHRIFT wird umgefaerbt (uebernommen aus
+# Druckhelden/dkaky, Stand 28.11.2026, dort „Fassung 3").
+#
+# ``dunkle_fassung`` oben faerbt JEDES weisse Pixel dunkel - auch die weissen
+# Augen einer Katze. ``helle_ware_fassung`` trennt Schrift von Grafik: eine
+# weisse Flaeche, die Farbe beruehrt, gehoert zur Grafik und bleibt weiss. Und
+# sie tauscht die schwarze Kontur der Schrift gegen Weiss - sonst stuende dunkle
+# Schrift auf dunkler Kontur und waere unsichtbar. Gebraucht vom Nachbau
+# (``app/studio/radar/nachbau.py``); die bestehenden Wege nutzen weiter
+# ``dunkle_fassung``.
+# --------------------------------------------------------------------------
+
+#: Stand der Umfaerbung, steht in jeder erzeugten Datei (PNG-Text).
+FASSUNG = "3"
+_MARKE = "druckhelden_fassung"
+#: Mehr Saettigung (max - min), als Weiss haben darf: farbig - das ist Grafik.
+_FARBIG = 40
+#: Erst ab dieser Deckkraft verbindet ein Pixel Flaechen; ein Rest-Schleier verbindet nichts.
+_DECKEND = 32
+#: Auf dieser Kantenlaenge werden Schrift und Grafik getrennt - schnell, Luecken bleiben.
+_TRENN_KANTE = 1000
+#: Bis zu dieser Helligkeit gilt ein Pixel als "schwarz" (Umrandung, Schatten).
+_SCHWARZ = 60
+#: Ein Buchstabe ohne Kontur, der die Grafik streift: hoechstens so hoch (Anteil am Bild)
+#: und mindestens so viel seines Randes grenzt an durchsichtigen Grund.
+_BUCHSTABE_HOEHE = 0.3
+_BUCHSTABE_FREI = 0.5
+
+
+def _weiss_maske(rgba):
+    rgb = rgba[..., :3].astype(np.int16)
+    hell = rgb.min(axis=-1) >= _HELL
+    blass = (rgb.max(axis=-1) - rgb.min(axis=-1)) <= _SAETTIGUNG
+    return hell & blass
+
+
+def _schrift_teile(rgba):
+    """(Weiss der Schrift, Kontur der Schrift) - Masken in voller Bildgroesse.
+
+    * Eine weisse Flaeche, die Farbe beruehrt, gehoert zur Grafik (Pfote, Wolle, Licht).
+      Der Bauch eines Buchstabens beruehrt nur seine schwarze Kontur - auch dort, wo das
+      Wort die Grafik streift.
+    * Kontur der Schrift: Schwarz, das an Schrift-Weiss grenzt, und alles Schwarz, das daran
+      haengt - aber nie Schwarz direkt an Farbe (Augen, Fellkontur).
+    Ohne jede Farbe ist alles Schrift (reiner Spruch). Gerechnet wird verkleinert
+    (Blockmaximum, damit keine Verbindung verloren geht) und wieder aufgeblasen.
+    """
+    import math
+
+    import numpy as np
+
+    h, w = rgba.shape[:2]
+    alpha = rgba[..., 3]
+    rgb = rgba[..., :3].astype(np.int16)
+    sichtbar = alpha > 0
+    deckend = alpha >= _DECKEND
+    weiss = _weiss_maske(rgba) & sichtbar
+    schwarz = (rgb.max(axis=-1) <= _SCHWARZ) & sichtbar
+    farbig = deckend & ((rgb.max(axis=-1) - rgb.min(axis=-1)) > _FARBIG)
+    if not farbig.any():
+        return weiss, schwarz
+    k = max(1, math.ceil(max(h, w) / _TRENN_KANTE))
+    w_k = _block_max(weiss & deckend, k)
+    s_k = _block_max(schwarz & deckend, k)
+    # Farbige Spritzer und getoente Einzelpixel IN einem Buchstaben sind keine Grafik
+    # (Motiv 38: Matsch auf „SPIELE", Motiv 50: das „E" in „GEH") - weg mit allem, was
+    # schmaler als drei Bildpunkte ist (Oeffnen: schrumpfen, dann wieder wachsen).
+    f_k = _block_max(farbig, k)
+    f_k = _dehne(~_dehne(~f_k, 1), 1) & f_k
+    d_k = _block_max(deckend, k)
+    an_farbe = _verbunden(w_k & _dehne(f_k, 1), w_k)
+    schrift_k = (w_k & ~an_farbe) | _freie_buchstaben(an_farbe, d_k)
+    kontur_k = _verbunden(s_k & _dehne(schrift_k, 1), s_k & ~_dehne(f_k, 2))
+
+    def gross(m):
+        return np.repeat(np.repeat(m, k, axis=0), k, axis=1)[:h, :w]
+
+    return weiss & gross(schrift_k), schwarz & gross(kontur_k)
+
+
+
+
+def _freie_buchstaben(an_farbe, deckend):
+    """Weisse Flaechen, die Farbe beruehren und trotzdem Schrift sind.
+
+    Motiv 77: „REICH" ohne Kontur, die Buchstaben stehen auf den Katzenohren. Eine Pfote
+    oder ein Fell ist von Kontur und Farbe umschlossen oder gross; ein Buchstabe ist
+    klein und grenzt ueberwiegend an durchsichtigen Grund.
+    """
+    import numpy as np
+
+    if not an_farbe.any():
+        return an_farbe
+    marke = _beschrifte(an_farbe)
+    nummern = marke[an_farbe]
+    aussen = an_farbe & _dehne(~an_farbe, 1)          # Rand: grenzt an etwas anderes
+    frei = aussen & _dehne(~deckend, 1)               # ... und dort an durchsichtigen Grund
+    rand_n = np.bincount(marke[aussen], minlength=marke.size)
+    frei_n = np.bincount(marke[frei], minlength=marke.size)
+    zeilen = np.nonzero(an_farbe)[0]
+    oben = np.full(marke.size, an_farbe.shape[0]); unten = np.zeros(marke.size, dtype=int)
+    np.minimum.at(oben, nummern, zeilen)
+    np.maximum.at(unten, nummern, zeilen)
+    hoehe = unten - oben + 1
+    ist_buchstabe = ((frei_n >= _BUCHSTABE_FREI * np.maximum(rand_n, 1))
+                     & (hoehe <= _BUCHSTABE_HOEHE * an_farbe.shape[0]) & (rand_n > 0))
+    return an_farbe & ist_buchstabe[marke]
+
+
+def _beschrifte(maske):
+    """Jedem zusammenhaengenden Feld eine Nummer geben (kleinster Index, 4er-Nachbarschaft)."""
+    import numpy as np
+
+    leer = maske.size
+    marke = np.where(maske, np.arange(maske.size).reshape(maske.shape), leer)
+    while True:
+        neu = marke.copy()
+        neu[1:, :] = np.minimum(neu[1:, :], marke[:-1, :])
+        neu[:-1, :] = np.minimum(neu[:-1, :], marke[1:, :])
+        neu[:, 1:] = np.minimum(neu[:, 1:], marke[:, :-1])
+        neu[:, :-1] = np.minimum(neu[:, :-1], marke[:, 1:])
+        neu[~maske] = leer
+        if np.array_equal(neu, marke):
+            return np.where(maske, marke, 0)
+        marke = neu
+
+
+def _dehne(maske, schritte: int):
+    """Maske um ``schritte`` Pixel wachsen lassen (4er-Nachbarschaft)."""
+    feld = maske.copy()
+    for _ in range(schritte):
+        neu = feld.copy()
+        neu[1:, :] |= feld[:-1, :]
+        neu[:-1, :] |= feld[1:, :]
+        neu[:, 1:] |= feld[:, :-1]
+        neu[:, :-1] |= feld[:, 1:]
+        feld = neu
+    return feld
+
+
+def _block_max(maske, k: int):
+    import numpy as np
+
+    if k == 1:
+        return maske.copy()
+    h, w = maske.shape
+    hk, wk = -(-h // k), -(-w // k)
+    voll = np.zeros((hk * k, wk * k), dtype=bool)
+    voll[:h, :w] = maske
+    return voll.reshape(hk, k, wk, k).any(axis=(1, 3))
+
+
+def _verbunden(saat, maske):
+    """Alles in ``maske``, was ueber ``maske`` mit ``saat`` zusammenhaengt (4er-Nachbarschaft)."""
+    import numpy as np
+
+    feld = saat & maske
+    while True:
+        neu = feld.copy()
+        neu[1:, :] |= feld[:-1, :]
+        neu[:-1, :] |= feld[1:, :]
+        neu[:, 1:] |= feld[:, :-1]
+        neu[:, :-1] |= feld[:, 1:]
+        neu &= maske
+        if np.array_equal(neu, feld):
+            return feld
+        feld = neu
+
+
+def _speichern(rgba, ziel: Path) -> None:
+    from PIL.PngImagePlugin import PngInfo
+
+    info = PngInfo()
+    info.add_text(_MARKE, FASSUNG)
+    Image.fromarray(rgba, "RGBA").save(ziel, "PNG", pnginfo=info)
+
+
+def helle_ware_fassung_pfad(quelle: Path) -> Path:
+    return Path(quelle).with_name(f"{Path(quelle).stem}-hellware.png")
+
+
+def helle_ware_fassung(quelle: Path) -> Path:
+    """Fassung fuer helle Ware: Schrift-Weiss wird dunkel UND ihre schwarze Kontur weiss.
+
+    Die Grafik behaelt ihre schwarzen Konturen und weissen Lichter. Nichts wird
+    neu erzeugt, die Quelle bleibt unberuehrt.
+    """
+    quelle = Path(quelle)
+    ziel = helle_ware_fassung_pfad(quelle)
+    with Image.open(quelle) as roh:
+        rgba = np.array(roh.convert("RGBA"))
+    weiss, schwarz = _schrift_teile(rgba)
+    rgba[weiss, 0], rgba[weiss, 1], rgba[weiss, 2] = DUNKEL
+    rgba[schwarz, 0], rgba[schwarz, 1], rgba[schwarz, 2] = (255, 255, 255)
+    _speichern(rgba, ziel)
+    return ziel
+
+
+def hat_weisse_schrift(quelle: Path) -> bool:
+    """Traegt das Bild sichtbares Weiss? Ohne Weiss braucht helle Ware keine eigene Datei."""
+    with Image.open(quelle) as roh:
+        rgba = np.array(roh.convert("RGBA"))
+    return bool((_weiss_maske(rgba) & (rgba[..., 3] > 0)).any())

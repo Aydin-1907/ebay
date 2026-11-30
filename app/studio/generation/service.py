@@ -92,6 +92,7 @@ def erzeuge(
     anbieter: str | None = None,
     transparent: bool = True,
     stil: str | None = None,
+    druckregel: str | None = None,
 ) -> Erzeugnis:
     """Ein Motiv erzeugen - mit Schutzfilter, Motivart-Regel und Kostenbremse.
 
@@ -106,6 +107,11 @@ def erzeuge(
     Brustmotiv ist ohnehin nur 10-12 der 15 Zoll breit und sitzt oben. Ein
     randfuellendes Hochformat waere ein Ganzkoerperdruck. Quadratisch liegt
     naeher an dem, was auf einer Brust wirkt - waehlbar bleibt beides.
+
+    ``druckregel`` ersetzt die allgemeinen Druck-Anforderungen aus
+    ``motivregeln.schaerfe`` durch einen eigenen, festen Text (der Nachbau
+    braucht eine eigene Regel fuer Schrift und Farben). Die Pruefungen davor
+    laufen unveraendert.
     """
     # 1. Schutzfilter - vor allem anderen. Geprueft wird auch der Spruch, denn
     #    der landet sichtbar auf dem Produkt, UND die Stilangabe: ein Markenname
@@ -132,9 +138,10 @@ def erzeuge(
     # 3. Erzeugen - mit den Druck-Anforderungen am Ende der Beschreibung.
     #    Die Pruefung oben faengt die ausgesprochene Bitte um ein Shirt ab,
     #    dieser Zusatz die unausgesprochene Neigung des Modells dazu.
+    endtext = (f"{beschreibung.rstrip()} {druckregel.strip()}" if druckregel
+               else motivregeln.schaerfe(beschreibung))
     bild = dienst.generate(
-        ImageRequest(prompt=motivregeln.schaerfe(beschreibung), width=breite,
-                     height=hoehe, transparent=transparent)
+        ImageRequest(prompt=endtext, width=breite, height=hoehe, transparent=transparent)
     )
 
     # 4. Verbuchen - ausgegeben ist ausgegeben, auch wenn danach etwas schiefgeht.

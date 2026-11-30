@@ -236,6 +236,21 @@ class RadarErzeugenIn(BaseModel):
     anbieter: str = Field(default="openai", pattern="^(mock|openai|fal)$")
 
 
+class NachbauIn(BaseModel):
+    """Spruch-Motive aus analysierten Radar-Funden nachbauen (``radar/nachbau.py``).
+
+    ``bestaetigt`` muss gesetzt sein: die Oberflaeche nennt vorher die Kosten
+    (Betreiberwunsch: erst die Summe, dann die Freigabe).
+    """
+
+    anzahl: int | None = Field(default=None, ge=1, le=300)
+    idee_ids: list[int] | None = Field(default=None, max_length=300)
+    stufen: list[str] = Field(default_factory=lambda: ["frei"], min_length=1, max_length=2)
+    anbieter: str = Field(default="openai", pattern="^(mock|openai|fal)$")
+    analysieren: bool = True
+    bestaetigt: bool = False
+
+
 class NutzenIn(BaseModel):
     """Der eine Klick, der die ganze Kette ausloest.
 

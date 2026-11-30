@@ -312,6 +312,32 @@
       <div class="wahl" id="r-filter" style="margin:12px 0"></div>
       <div id="r-liste"><p class="muted">Noch nichts gelesen.</p></div>
 
+      <h3 style="margin-top:28px">Nachbau: Spruch-Motive in Masse</h3>
+      <p class="muted">Aus den gelesenen Shop-Funden: Produktfoto <b>analysieren</b> (Spruch, Schrift,
+        Stil, Thema), Funde mit freiem Spruch <b>empfehlen</b> – stärkstes Marktsignal zuerst,
+        ohne Figuren, Serien, Marken – und daraus ein <b>eigenes</b> Motiv erzeugen. Der Text wird
+        vorher auf Lesefehler geprüft und nachher im Bild Buchstabe für Buchstabe nachgelesen;
+        falscher Text wird neu erzeugt (höchstens 4×) und nie angeboten. Jedes Motiv bekommt
+        eine Fassung für helle Shirts dazu.</p>
+      <div class="zeile">
+        <div class="feld" style="flex:0 0 120px">
+          <label for="n-anzahl">Wie viele</label>
+          <input id="n-anzahl" type="number" min="1" max="300" value="20">
+        </div>
+        <div class="feld" style="flex:0 0 260px">
+          <label for="n-stufe">Ähnlichkeit</label>
+          <select id="n-stufe">
+            <option value="frei" selected>frei – nur Spruch &amp; Thema</option>
+            <option value="mittel">mittel – Bildidee neu gezeichnet</option>
+            <option value="mittel,frei">beide (doppelte Kosten)</option>
+          </select>
+        </div>
+        <button class="btn ghost" id="b-nachbau-zeigen" type="button">Empfehlungen &amp; Kosten zeigen (0 $)</button>
+        <button class="btn" id="b-nachbau-start" type="button" disabled>Nachbau starten</button>
+        <button class="btn ghost" id="b-nachbau-stop" type="button" hidden>Anhalten</button>
+      </div>
+      <div id="n-ergebnis" style="margin-top:12px"></div>
+
       <h3 style="margin-top:28px">Marktanalyse</h3>
       <p class="muted">Durchsucht eBay über <b>viele Verkäufer</b> hinweg nach tatsächlich
         verkauften Treffern zu deinen Suchbegriffen und legt daraus eigene,
@@ -1882,6 +1908,107 @@ document.addEventListener('click', async (ev) => {
     knopf.disabled = false;
   }
 });
+
+// ---------- Nachbau: Spruch-Motive aus analysierten Funden ----------
+let _nachbauKosten = null;
+let _nachbauTakt = null;
+
+function nachbauWahl() {
+  return {
+    anzahl: Math.max(1, Math.min(300, Number($('n-anzahl').value) || 20)),
+    stufen: $('n-stufe').value.split(','),
+  };
+}
+
+async function ladeNachbau() {
+  const { anzahl, stufen } = nachbauWahl();
+  const d = await hole(`/api/v1/studio/radar/nachbau/empfehlungen?anzahl=${anzahl}` +
+                       `&stufen=${encodeURIComponent(stufen.join(','))}` +
+                       `&anbieter=${encodeURIComponent($('f-anbieter').value)}`);
+  const ziel = $('n-ergebnis');
+  ziel.textContent = '';
+  const k = d.kosten;
+  _nachbauKosten = { ...k, analyse: d.kosten_analyse_usd, vorlagen: d.vorlagen.length };
+  const gruende = Object.entries(d.ausgeschlossen)
+    .map(([g, n]) => `${n}× ${g}`).join(' · ') || 'keine';
+  ziel.append(el('p', null,
+    `${d.vorlagen.length} Empfehlungen bereit · ${d.ohne_analyse} Funde noch nicht analysiert ` +
+    `(Analyse ≈ ${usd(d.kosten_analyse_usd)}) · ausgeschlossen: ${gruende}`));
+  ziel.append(el('p', null,
+    `Kosten: ${k.bilder} Bilder à ${usd(k.bild_usd)} → mindestens ${usd(k.mindestens_usd)}, ` +
+    `höchstens ${usd(k.hoechstens_usd)} (wenn jedes Motiv 4 Versuche braucht).`));
+  if (d.vorlagen.length) {
+    const liste = el('ol', 'muted');
+    for (const v of d.vorlagen.slice(0, 30)) {
+      liste.append(el('li', null, `${v.spruch}` +
+        (v.thema ? ` – ${v.thema}` : '') + (v.signal != null ? ` (Signal ${v.signal})` : '')));
+    }
+    ziel.append(liste);
+    if (d.vorlagen.length > 30) ziel.append(el('p', 'muted', `… und ${d.vorlagen.length - 30} weitere`));
+  }
+  $('b-nachbau-start').disabled = !(d.vorlagen.length || d.ohne_analyse) || d.stand.laeuft;
+  if (d.stand.laeuft) zeigeNachbauStand(d.stand);
+}
+
+function zeigeNachbauStand(s) {
+  const laeuft = !!s.laeuft;
+  $('b-nachbau-stop').hidden = !laeuft;
+  $('b-nachbau-start').disabled = laeuft;
+  let ziel = $('n-stand');
+  if (!ziel) { ziel = el('p', null); ziel.id = 'n-stand'; $('n-ergebnis').prepend(ziel); }
+  const phase = { analyse: 'analysiere Fotos', erzeugen: 'erzeuge Motive', fertig: 'fertig',
+                  abgebrochen: 'angehalten', fehler: 'Fehler', start: 'startet' }[s.phase] || s.phase;
+  ziel.textContent = `Nachbau: ${phase} · ${s.erledigt || 0}/${s.gesamt || 0} Vorlagen · ` +
+    `${s.fertig || 0} Motive fertig · ${(s.fehler || []).length} mit Fehler` +
+    (s.aktuell ? ` · gerade: „${s.aktuell}“` : '') + (s.meldung ? ` · ${s.meldung}` : '');
+  if (!laeuft && _nachbauTakt) {
+    clearInterval(_nachbauTakt);
+    _nachbauTakt = null;
+    melde(`Nachbau ${phase}: ${s.fertig || 0} Motive – stehen bei „Meine Motive“.`, s.phase === 'fehler');
+    Promise.all([ladeStand(), ladeMotive(), ladeRadar()]).catch(zeigeFehler);
+  }
+}
+
+function folgeNachbau() {
+  if (_nachbauTakt) return;
+  _nachbauTakt = setInterval(async () => {
+    try { zeigeNachbauStand(await hole('/api/v1/studio/radar/nachbau/stand')); }
+    catch (err) { zeigeFehler(err); }
+  }, 5000);
+}
+
+$('b-nachbau-zeigen').onclick = () => ladeNachbau().catch(zeigeFehler);
+
+$('b-nachbau-start').onclick = async () => {
+  if (!_nachbauKosten) { await ladeNachbau(); }
+  const k = _nachbauKosten;
+  const summe = (k.mindestens_usd + (k.analyse || 0)).toFixed(2);
+  const hoch = (k.hoechstens_usd + (k.analyse || 0)).toFixed(2);
+  if (!confirm(`Nachbau starten?\n\nKosten: mindestens ${summe} $, höchstens ${hoch} $ ` +
+               `(inkl. Analyse ${usd(k.analyse)}).\nDas Tagesbudget bremst in jedem Fall.`)) return;
+  const { anzahl, stufen } = nachbauWahl();
+  try {
+    const s = await hole('/api/v1/studio/radar/nachbau', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ anzahl, stufen, anbieter: $('f-anbieter').value,
+                             analysieren: true, bestaetigt: true }),
+    });
+    zeigeNachbauStand(s);
+    folgeNachbau();
+  } catch (err) { zeigeFehler(err); }
+};
+
+$('b-nachbau-stop').onclick = async () => {
+  try { zeigeNachbauStand(await hole('/api/v1/studio/radar/nachbau/abbrechen', { method: 'POST' })); }
+  catch (err) { zeigeFehler(err); }
+};
+
+$('n-anzahl').onchange = $('n-stufe').onchange = () => { _nachbauKosten = null; };
+
+// Ein Lauf ueberlebt das Neuladen der Seite - dann weiter mitlesen.
+hole('/api/v1/studio/radar/nachbau/stand')
+  .then((s) => { if (s.laeuft) { zeigeNachbauStand(s); folgeNachbau(); } })
+  .catch(() => {});
 
 $('b-radar').onclick = async () => {
   const knopf = $('b-radar');
