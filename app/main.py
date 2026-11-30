@@ -117,6 +117,8 @@ from app.studio.router import router as studio_router
 app.include_router(studio_router)
 from app.pod_router import router as pod_router
 app.include_router(pod_router)
+from app.jarvis_router import router as jarvis_router
+app.include_router(jarvis_router)
 
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -312,6 +314,20 @@ def logo_banner():
 def design_css():
     """Gemeinsames Stylesheet von Dashboard und Studio."""
     return FileResponse(STATIC_DIR / "design.css", media_type="text/css",
+                        headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/jarvis.css", include_in_schema=False)
+def jarvis_css():
+    """Jarvis-Seite: Figuren und Karten."""
+    return FileResponse(STATIC_DIR / "jarvis.css", media_type="text/css",
+                        headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/jarvis.js", include_in_schema=False)
+def jarvis_js():
+    """Jarvis-Seite: Uebersicht und Bedienung der Hintergrund-Helfer."""
+    return FileResponse(STATIC_DIR / "jarvis.js", media_type="text/javascript",
                         headers={"Cache-Control": "no-cache"})
 
 

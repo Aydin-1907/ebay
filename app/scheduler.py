@@ -317,6 +317,12 @@ def start_scheduler() -> AsyncIOScheduler:
                   id="studio_marktcheck_startup", replace_existing=True)
 
     sched.start()
+    # Jarvis: Laeufe beobachten und die im Dashboard geaenderten Zeitplaene/Pausen
+    # wieder anwenden - sonst waere jede Aenderung nach einem Neustart verloren.
+    from app import jarvis
+
+    jarvis.beobachte(sched)
+    jarvis.wende_an(sched)
     _scheduler = sched
     logger.info("scheduler started", extra={"jobs": [j.id for j in sched.get_jobs()]})
     return sched

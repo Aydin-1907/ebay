@@ -531,6 +531,24 @@ def test_altes_druckformat_wird_gelesen(db, tmp_path):
     assert (seiten.hinten[0].mitte_x, seiten.hinten[0].oben, seiten.hinten[0].groesse) == (0.5, 0.2, 0.4)
 
 
+def test_icon_motiv_sitzt_ohne_gestaltung_klein_links_auf_der_brust(db, tmp_path):
+    """Nutzerwunsch 20.11.2026, erneut 30.11.2026: Icons nicht gross und mittig,
+    sondern klein als Brustlogo links - auch auf dem eBay-Weg, nicht nur bei Printify."""
+    from app.studio import druckseiten
+    from app.studio.radar.random_kollektion import GRUPPE
+
+    icon = _motiv(db, tmp_path, titel="Icon-Anker")
+    icon.meta_json = json.dumps({"radar": {"beschreibung": {"gruppe": GRUPPE}}})
+    db.commit()
+    e = druckseiten.lese(db, icon).vorne[0]
+    assert (e.mitte_x, e.oben, e.groesse) == (
+        druckseiten.BRUSTLOGO["mitte_x"], druckseiten.BRUSTLOGO["oben"], druckseiten.BRUSTLOGO["groesse"])
+    assert e.mitte_x > 0.5 and e.groesse < druckseiten.STANDARD["groesse"] / 2
+    # Eine von Hand gespeicherte Gestaltung gilt weiter, auch beim Icon
+    eigen = druckseiten.setze(db, icon, vorne=[{"design_id": icon.id, "groesse": 0.5}], hinten=[])
+    assert eigen.vorne[0].groesse == 0.5
+
+
 def test_druckbild_setzt_ebenen_an_ihre_stelle(db, tmp_path):
     import numpy as np
 

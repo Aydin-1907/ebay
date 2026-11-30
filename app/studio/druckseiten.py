@@ -40,6 +40,13 @@ KANTE = 4000
 ORDNER = "druckbilder"
 #: Lage eines neuen bzw. unbearbeiteten Motivs: mittig auf der Brust.
 STANDARD = {"mitte_x": 0.5, "oben": 0.2, "groesse": 0.4}
+#: Lage eines Icon-Motivs (random_kollektion): klein links auf der Brust - links aus
+#: Sicht des Traegers, auf dem Foto also rechts (Nutzerwunsch 20.11.2026, erneut
+#: 30.11.2026: auf dem eBay-Weg kamen Icons trotzdem gross und mittig).
+#: Masse des Betreibers (30.11.2026): Logo-Mitte 12 cm unter der Kragen-Unterkante,
+#: Aussenkante 10 cm vor der Aermelnaht, 5 cm Durchmesser. Umgerechnet an der
+#: T-Shirt-Vorlage (Groesse M, 51 cm Brustbreite = 19 px/cm im 1600er Mockup).
+BRUSTLOGO = {"mitte_x": 0.624, "oben": 0.284, "groesse": 0.066}
 
 _GRENZEN = {"mitte_x": (0.0, 1.0, STANDARD["mitte_x"]), "oben": (-0.5, 1.0, STANDARD["oben"]),
             "groesse": (0.05, 1.5, STANDARD["groesse"])}
@@ -125,7 +132,10 @@ def _roh_ebenen(roh: Any) -> list[dict]:
 def lese(db, design: Any) -> Druckseiten:
     druck = _meta(design).get("druck")
     if not isinstance(druck, dict):
-        return Druckseiten(vorne=[Ebene(design)], hinten=[])
+        from app.studio.produktweg import _ist_brustlogo_motiv
+
+        lage = BRUSTLOGO if _ist_brustlogo_motiv(design) else STANDARD
+        return Druckseiten(vorne=[Ebene(design, **lage)], hinten=[])
     alt = druck.get("version") != VERSION
     seiten = {}
     for seite in SEITEN:

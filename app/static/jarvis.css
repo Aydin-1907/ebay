@@ -1,0 +1,97 @@
+/* Jarvis - Hintergrund-Helfer als kleine animierte Figuren (30.11.2026). */
+#view-jarvis { --j-warm: #d97757; --j-schlaf: #8b8e94; }
+
+.j-kopf { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 4px 0 18px; }
+.j-kopf p { margin: 0; color: var(--muted); font-size: 13px; max-width: 62ch; line-height: 1.5; }
+.j-pille { font-size: 11.5px; padding: 4px 10px; border-radius: 99px; border: 1px solid var(--line);
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.j-pille::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+.j-pille.aus::before { background: var(--bad); }
+
+.j-abschnitt { margin: 26px 0 10px; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.j-abschnitt h2 { font-size: 15px; margin: 0; letter-spacing: .01em; }
+.j-abschnitt span { color: var(--muted); font-size: 12px; }
+
+.j-raster { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
+.j-karte { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+  padding: 14px 14px 12px; cursor: pointer; text-align: left; color: var(--ink); font: inherit;
+  transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease; }
+.j-karte:hover { transform: translateY(-2px); border-color: var(--muted); box-shadow: 0 6px 18px rgba(0,0,0,.12); }
+.j-karte:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
+.j-karte.offen { border-color: var(--j-warm); }
+.j-karte.still { cursor: default; }
+.j-karte.still:hover { transform: none; box-shadow: none; border-color: var(--line); }
+.j-karte .j-name { font-weight: 600; font-size: 14px; margin-top: 8px; }
+.j-karte .j-plan { color: var(--muted); font-size: 11.5px; margin-top: 3px; line-height: 1.4; }
+.j-zustand { position: absolute; top: 12px; right: 12px; font-size: 10.5px; padding: 2px 8px;
+  border-radius: 99px; background: var(--card-2); color: var(--muted); }
+.j-zustand.arbeitet { color: var(--ok); }
+.j-zustand.fehler { color: var(--bad); }
+.j-zustand.pausiert { color: var(--warn); }
+
+.j-detail { grid-column: 1 / -1; background: var(--bg-soft); border: 1px solid var(--line); border-radius: 14px;
+  padding: 16px 18px; display: grid; gap: 12px; animation: j-auf .2s ease; }
+.j-detail .j-zeilen { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; font-size: 12.5px; }
+.j-detail .j-zeilen b { color: var(--muted); font-weight: 500; }
+.j-detail .j-knoepfe { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; }
+.j-detail label { font-size: 11.5px; color: var(--muted); display: grid; gap: 3px; }
+.j-detail input { width: 74px; }
+.j-detail .j-hinweis { font-size: 11.5px; color: var(--muted); line-height: 1.5; }
+@keyframes j-auf { from { opacity: 0; transform: translateY(-4px); } }
+
+/* Seiten-Spaeher: Quellen mit ihren Motiven darunter */
+.j-spaeher { display: grid; grid-template-columns: 120px 1fr; gap: 16px; background: var(--card);
+  border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+.j-spaeher .j-name { font-weight: 600; font-size: 14px; margin-top: 8px; }
+.j-quelle { border-top: 1px solid var(--line-soft); padding: 10px 0; min-width: 0; }
+.j-quelle:first-child { border-top: 0; padding-top: 0; }
+.j-quelle-kopf { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; font-size: 13px; }
+.j-quelle-kopf a { color: var(--info); font-size: 11.5px; word-break: break-all; }
+.j-motive { display: flex; gap: 8px; overflow-x: auto; padding: 8px 0 2px; scrollbar-width: thin; }
+.j-motiv { flex: 0 0 92px; font-size: 10.5px; color: var(--muted); line-height: 1.3; }
+.j-motiv .j-bild { width: 92px; height: 92px; border-radius: 9px; background: var(--card-2) center/cover no-repeat;
+  border: 1px solid var(--line-soft); margin-bottom: 4px; }
+.j-motiv.umgesetzt .j-bild { outline: 2px solid var(--ok); outline-offset: -2px; }
+
+/* ---------------- Die Figur ---------------- */
+.j-figur { width: 64px; height: 64px; display: block; overflow: visible; --fig: var(--fig-farbe, var(--j-warm)); }
+.j-figur .koerper, .j-figur .arm { fill: var(--fig, var(--j-warm)); }
+.j-figur .bein { fill: var(--fig, var(--j-warm)); filter: brightness(.8); }
+.j-figur .auge { fill: #1b1b1d; transform-box: fill-box; transform-origin: center;
+  animation: j-blinzeln 4.6s infinite; }
+.j-figur .zz, .j-figur .ausruf, .j-figur .laptop, .j-figur .lupe { opacity: 0; }
+.j-figur .wackel { transform-box: view-box; transform-origin: 32px 58px; }
+
+/* wartet: atmet ruhig, blinzelt */
+.wartet .j-figur .wackel { animation: j-atmen 3.2s ease-in-out infinite; }
+/* arbeitet: huepft und tippt */
+.arbeitet .j-figur .wackel { animation: j-huepfen .7s ease-in-out infinite; }
+.arbeitet .j-figur .laptop { opacity: 1; }
+.arbeitet .j-figur .taste { animation: j-tippen .35s steps(2) infinite; }
+/* pausiert / aus: schlaeft */
+.pausiert .j-figur, .aus .j-figur { --fig: var(--j-schlaf); }
+.pausiert .j-figur .auge, .aus .j-figur .auge { transform: scaleY(.15); animation: none; }
+.pausiert .j-figur .zz { opacity: 1; animation: j-zz 2.4s ease-in-out infinite; }
+/* fehler: zittert */
+.fehler .j-figur .wackel { animation: j-zittern .5s ease-in-out infinite; }
+.fehler .j-figur .ausruf { opacity: 1; }
+/* Spaeher: Lupe schwenkt */
+.spaeht .j-figur .lupe { opacity: 1; transform-box: view-box; transform-origin: 44px 38px;
+  animation: j-schwenk 2.2s ease-in-out infinite; }
+.spaeht .j-figur .wackel { animation: j-atmen 2.6s ease-in-out infinite; }
+
+@keyframes j-atmen { 50% { transform: scale(1.03, .97); } }
+@keyframes j-huepfen { 50% { transform: translateY(-5px) scale(.98, 1.03); } }
+@keyframes j-blinzeln { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(.1); } }
+@keyframes j-tippen { 50% { opacity: .25; } }
+@keyframes j-zz { 0% { transform: translate(0, 4px); opacity: 0; } 40% { opacity: 1; }
+  100% { transform: translate(6px, -8px); opacity: 0; } }
+@keyframes j-zittern { 25% { transform: translateX(-2px) rotate(-2deg); } 75% { transform: translateX(2px) rotate(2deg); } }
+@keyframes j-schwenk { 50% { transform: rotate(-18deg) translateX(-3px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  #view-jarvis * { animation: none !important; transition: none !important; }
+}
+@media (max-width: 640px) {
+  .j-spaeher { grid-template-columns: 1fr; }
+}
