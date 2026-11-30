@@ -134,6 +134,15 @@ benutzt.
   Die Websuche muss abwechseln; der Prompt setzt die Gewichtung. Kostenlose
   Kollektion: `motiv_kollektion.py` (18 Motiv-Ideen). Eine Videospiel-Kollektion
   gab es kurz und wurde auf Wunsch des Betreibers wieder entfernt.
+- **Nachbau: Spruch-Motive in Masse** (`app/studio/radar/nachbau.py`, 30.11.2026, übernommen
+  aus Druckhelden/dkaky). Radar-Funde analysieren (`beschreibe_motiv`, jetzt auch Figur/Sprache/
+  Rückseite) → Empfehlung (freier Spruch, keine Figur, kein Treffer in
+  `safety/marken_schutz.py` – Liste aus 38 echten eBay-Abschaltungen; stärkstes Signal zuerst) →
+  Spruch vorher auf Lesefehler prüfen → erzeugen → Text im Bild nachlesen, bis 4 Versuche,
+  falsche archiviert → `schriftfarbe.helle_ware_fassung` (färbt nur die Schrift). Stufen `frei`
+  (Standard) und `mittel`; `nah` (fremdes Foto als Vorlage) bewusst nicht übernommen. Die
+  Wortlaut-Sperre aus `umwandlung` gilt hier absichtlich nicht. Start nur mit `bestaetigt=true`
+  nach Kostenansage; Sammellauf im Hintergrund, Oberfläche unter Motiv-Radar.
 - **Vom Motiv zum Produkt gibt es einen Weg** (`app/studio/produktweg.py`):
   Druckcheck ohne Wirkung, dann Printify-Entwurf mit Bestätigung. Der Umrechner
   sitzt zwingend dazwischen — `erstelle_produkt` prüft die Auflösung selbst

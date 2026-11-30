@@ -38,10 +38,10 @@ from app.studio.schemas import (
     EntwurfOut,
     IdeeOut,
     IdeeStatusIn,
-    NachbauIn,
     LinkIn,
     LinkOut,
     MarktanalyseIn,
+    NachbauIn,
     OptimierungEntscheidungIn,
     RadarErzeugenIn,
     RadarLaufIn,
@@ -1164,13 +1164,21 @@ def radar_nachbau_empfehlungen(anzahl: int | None = Query(None, ge=1, le=300),
     if not gewaehlt or any(s not in nachbau.STUFEN for s in gewaehlt):
         raise HTTPException(status_code=422, detail=f"Stufen: {', '.join(nachbau.STUFEN)}")
     e = nachbau.empfehlungen(db, anzahl=anzahl)
-    zu_analysieren = len(e["ohne_analyse"]) if anzahl is None else min(
-        len(e["ohne_analyse"]), anzahl * 3)
+    zu_analysieren = min(len(e["ohne_analyse"]), nachbau.analyse_grenze(anzahl))
+    # Die Kosten rechnen mit dem, was der Lauf HOECHSTENS erzeugt - auch aus Funden,
+    # die erst die vorgeschaltete Analyse zu Vorlagen macht.
+    hoechstens = nachbau.bilder_hoechstens(anzahl, bereit=len(e["vorlagen"]),
+                                           ohne_analyse=len(e["ohne_analyse"]))
+    try:
+        vorschau = nachbau.kosten_vorschau(vorlagen=hoechstens, stufen=gewaehlt,
+                                           zu_analysieren=zu_analysieren, anbieter=anbieter)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"vorlagen": [v.als_dict() for v in e["vorlagen"]],
             "ausgeschlossen": e["ausgeschlossen"],
             "ohne_analyse": len(e["ohne_analyse"]),
-            "kosten": nachbau.kosten_vorschau(vorlagen=len(e["vorlagen"]), stufen=gewaehlt,
-                                              anbieter=anbieter),
+            "vorlagen_hoechstens": hoechstens,
+            "kosten": vorschau,
             "kosten_analyse_usd": round(zu_analysieren * nachbau.ANALYSE_USD, 2),
             "stand": nachbau.stand()}
 

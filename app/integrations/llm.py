@@ -1473,6 +1473,10 @@ REGELN:
 Antworte ausschliesslich ueber das vorgegebene Schema, auf Deutsch."""
 
 
+#: Groesste ``data:``-Adresse, die ``_lade_bilder`` annimmt (base64, ~15 MB Bild).
+_DATA_URI_MAX = 20_000_000
+
+
 class _SpruchSchema(BaseModel):
     zeilen: list[str] = Field(description="Der Spruch Zeile fuer Zeile - korrigiert oder unveraendert.")
     geaendert: bool = Field(default=False, description="true nur, wenn ein Lesefehler korrigiert wurde.")
@@ -1598,6 +1602,9 @@ class RealLLMClient(LLMClient):
         async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as http:
             for u in urls:
                 if u.startswith("data:"):
+                    if len(u) > _DATA_URI_MAX:
+                        logger.warning("data-Bild zu gross", extra={"laenge": len(u)})
+                        continue
                     try:
                         kopf, daten = u.split(",", 1)
                         typ = kopf[5:].split(";")[0] or "image/png"

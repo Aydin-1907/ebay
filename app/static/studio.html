@@ -1928,15 +1928,17 @@ async function ladeNachbau() {
   const ziel = $('n-ergebnis');
   ziel.textContent = '';
   const k = d.kosten;
-  _nachbauKosten = { ...k, analyse: d.kosten_analyse_usd, vorlagen: d.vorlagen.length };
+  _nachbauKosten = { ...k, analyse: d.kosten_analyse_usd, hoechstens: d.vorlagen_hoechstens };
   const gruende = Object.entries(d.ausgeschlossen)
     .map(([g, n]) => `${n}× ${g}`).join(' · ') || 'keine';
   ziel.append(el('p', null,
     `${d.vorlagen.length} Empfehlungen bereit · ${d.ohne_analyse} Funde noch nicht analysiert ` +
     `(Analyse ≈ ${usd(d.kosten_analyse_usd)}) · ausgeschlossen: ${gruende}`));
   ziel.append(el('p', null,
-    `Kosten: ${k.bilder} Bilder à ${usd(k.bild_usd)} → mindestens ${usd(k.mindestens_usd)}, ` +
-    `höchstens ${usd(k.hoechstens_usd)} (wenn jedes Motiv 4 Versuche braucht).`));
+    `Kosten für bis zu ${d.vorlagen_hoechstens} Motive (inkl. der Funde, die erst die Analyse ` +
+    `freilegt): ${k.bilder} Bilder à ${usd(k.bild_usd)} → mindestens ${usd(k.mindestens_usd)}, ` +
+    `höchstens ${usd(k.hoechstens_usd)} (wenn jedes Motiv 4 Versuche braucht). ` +
+    'Das Tagesbudget bremst nur die Bilder – Analyse und Textkontrolle sind Richtwerte darin.'));
   if (d.vorlagen.length) {
     const liste = el('ol', 'muted');
     for (const v of d.vorlagen.slice(0, 30)) {
@@ -1946,7 +1948,7 @@ async function ladeNachbau() {
     ziel.append(liste);
     if (d.vorlagen.length > 30) ziel.append(el('p', 'muted', `… und ${d.vorlagen.length - 30} weitere`));
   }
-  $('b-nachbau-start').disabled = !(d.vorlagen.length || d.ohne_analyse) || d.stand.laeuft;
+  $('b-nachbau-start').disabled = !d.vorlagen_hoechstens || d.stand.laeuft;
   if (d.stand.laeuft) zeigeNachbauStand(d.stand);
 }
 
@@ -1957,9 +1959,13 @@ function zeigeNachbauStand(s) {
   let ziel = $('n-stand');
   if (!ziel) { ziel = el('p', null); ziel.id = 'n-stand'; $('n-ergebnis').prepend(ziel); }
   const phase = { analyse: 'analysiere Fotos', erzeugen: 'erzeuge Motive', fertig: 'fertig',
-                  abgebrochen: 'angehalten', fehler: 'Fehler', start: 'startet' }[s.phase] || s.phase;
-  ziel.textContent = `Nachbau: ${phase} · ${s.erledigt || 0}/${s.gesamt || 0} Vorlagen · ` +
-    `${s.fertig || 0} Motive fertig · ${(s.fehler || []).length} mit Fehler` +
+                  abgebrochen: 'angehalten', angehalten: 'angehalten', fehler: 'Fehler',
+                  start: 'startet' }[s.phase] || s.phase;
+  const analyse = s.phase === 'analyse' && s.analyse
+    ? ` · ${s.analyse.versucht}/${s.analyse_offen} Fotos analysiert` : '';
+  ziel.textContent = `Nachbau: ${phase}${analyse} · ${s.erledigt || 0}/${s.gesamt || 0} Vorlagen · ` +
+    `${s.fertig || 0} Motive fertig · ${s.ungeprueft || 0} Text ungeprüft · ` +
+    `${(s.fehler || []).length} mit Fehler` +
     (s.aktuell ? ` · gerade: „${s.aktuell}“` : '') + (s.meldung ? ` · ${s.meldung}` : '');
   if (!laeuft && _nachbauTakt) {
     clearInterval(_nachbauTakt);
@@ -1980,14 +1986,16 @@ function folgeNachbau() {
 $('b-nachbau-zeigen').onclick = () => ladeNachbau().catch(zeigeFehler);
 
 $('b-nachbau-start').onclick = async () => {
-  if (!_nachbauKosten) { await ladeNachbau(); }
-  const k = _nachbauKosten;
-  const summe = (k.mindestens_usd + (k.analyse || 0)).toFixed(2);
-  const hoch = (k.hoechstens_usd + (k.analyse || 0)).toFixed(2);
-  if (!confirm(`Nachbau starten?\n\nKosten: mindestens ${summe} $, höchstens ${hoch} $ ` +
-               `(inkl. Analyse ${usd(k.analyse)}).\nDas Tagesbudget bremst in jedem Fall.`)) return;
   const { anzahl, stufen } = nachbauWahl();
   try {
+    // Immer frisch rechnen: zwischen „Kosten zeigen" und „Start" kann sich die Lage geändert haben.
+    await ladeNachbau();
+    const k = _nachbauKosten;
+    if (!k || !k.hoechstens) { melde('Nichts nachzubauen.', true); return; }
+    if (!confirm(`Nachbau starten – bis zu ${k.hoechstens} Motive?\n\n` +
+                 `Kosten: mindestens ${usd(k.mindestens_usd)}, höchstens ${usd(k.hoechstens_usd)} ` +
+                 `(darin Analyse ${usd(k.analyse)}).\n` +
+                 'Das Tagesbudget bremst die Bilder in jedem Fall.')) return;
     const s = await hole('/api/v1/studio/radar/nachbau', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ anzahl, stufen, anbieter: $('f-anbieter').value,

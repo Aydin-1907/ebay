@@ -581,29 +581,49 @@ def baue_nach(db: Session, vorlage: Vorlage, *, bildordner: Path,
     vorlage = mit_geprueftem_spruch(vorlage, llm=llm)
     fertig: dict[str, int] = {}
     fehler: dict[str, str] = {}
+    ungeprueft = 0
+    budget: kosten.BudgetErschoepft | None = None
     for stufe in stufen:
         try:
             design = baue_stufe(db, vorlage, stufe, bildordner=bildordner, anbieter=anbieter,
                                 llm=llm, versuche=versuche)
-        except kosten.BudgetErschoepft:
-            raise
+        except kosten.BudgetErschoepft as exc:
+            budget = exc      # erst das Fertige festhalten, dann melden
+            break
         except gen.MotivGesperrt as exc:
             fehler[stufe] = f"gesperrt: {exc}"
             break
         except Exception as exc:  # noqa: BLE001 - eine Stufe darf die anderen nicht stoppen
+            db.rollback()     # eine kaputte Sitzung riss sonst jede Folgestufe mit
             logger.warning("Nachbau Idee %s/%s fehlgeschlagen: %s", vorlage.idee_id, stufe, exc)
             fehler[stufe] = str(exc)[:300]
             continue
         fertig[stufe] = design.id
+        ungeprueft += design.title.startswith("Text ungeprüft")
+    _vermerke(db, vorlage.idee_id, fertig, fehler)
+    ergebnis = {"idee_id": vorlage.idee_id, "spruch": vorlage.spruch,
+                "korrigiert_von": " ".join(vorlage.zeilen_gelesen) or None,
+                "designs": fertig, "fehler": fehler, "ungeprueft": ungeprueft}
+    if budget is not None:
+        budget.teilergebnis = ergebnis
+        raise budget
+    return ergebnis
+
+
+def _vermerke(db: Session, idee_id: int, fertig: dict[str, int], fehler: dict[str, str]) -> None:
+    """Ergebnis an der Idee festhalten: uebernommen - oder sichtbar „Aktion erforderlich"."""
+    idee = db.get(MotivIdee, idee_id)
+    if idee is None:
+        return
     if fertig:
-        idee = db.get(MotivIdee, vorlage.idee_id)
-        if idee is not None:
-            idee.design_id = idee.design_id or next(iter(fertig.values()))
-            idee.status = "uebernommen"
-            db.commit()
-    return {"idee_id": vorlage.idee_id, "spruch": vorlage.spruch,
-            "korrigiert_von": " ".join(vorlage.zeilen_gelesen) or None,
-            "designs": fertig, "fehler": fehler}
+        idee.design_id = idee.design_id or next(iter(fertig.values()))
+        idee.status = "uebernommen"
+    elif fehler:
+        idee.notiz = (f"Nachbau gescheitert ({datetime.now():%d.%m.%Y}) – Aktion erforderlich: "
+                      + "; ".join(f"{s}: {t}" for s, t in fehler.items()))[:2000]
+    else:
+        return
+    db.commit()
 
 
 def analysiere(db: Session, idee_ids: list[int], *, llm: Any = None) -> dict:
@@ -637,21 +657,62 @@ def _setze(**werte: Any) -> None:
         _STAND.update(werte)
 
 
+#: So viele Motive hintereinander ohne pruefbaren Text, dann haelt der Lauf an: die
+#: Textkontrolle ist dann ausgefallen (Modellname, Rate-Limit), und ohne sie waere
+#: der Schutz vor falschem Text still ausser Kraft.
+UNGEPRUEFT_STOPP = 3
+#: Analyse in Bloecken - dazwischen wird auf „Anhalten" geachtet.
+ANALYSE_BLOCK = 10
+
+
+def _abbrechen_gewuenscht() -> bool:
+    with _SPERRE:
+        return bool(_STAND.get("abbrechen"))
+
+
+def _zaehle(ergebnis: dict) -> int:
+    """Ein Vorlagen-Ergebnis in den Stand buchen; liefert die ungeprueften Motive."""
+    with _SPERRE:
+        _STAND["fertig"] += len(ergebnis["designs"])
+        _STAND["ungeprueft"] += ergebnis.get("ungeprueft", 0)
+        if ergebnis["fehler"]:
+            _STAND["fehler"].append({"idee_id": ergebnis["idee_id"],
+                                     "spruch": ergebnis["spruch"],
+                                     "fehler": ergebnis["fehler"]})
+    return ergebnis.get("ungeprueft", 0)
+
+
+def _analysiere_in_bloecken(db: Session, offen: list[int], llm: Any) -> bool:
+    """Stufe 1 fuer den Lauf. False, wenn unterwegs angehalten wurde."""
+    _setze(phase="analyse", analyse_offen=len(offen),
+           analyse={"versucht": 0, "beschrieben": 0, "ohne_bild": 0, "fehler": []})
+    for start in range(0, len(offen), ANALYSE_BLOCK):
+        if _abbrechen_gewuenscht():
+            return False
+        teil = analysiere(db, offen[start:start + ANALYSE_BLOCK], llm=llm)
+        with _SPERRE:
+            summe = _STAND["analyse"]
+            for k in ("versucht", "beschrieben", "ohne_bild"):
+                summe[k] += teil.get(k, 0)
+            summe["fehler"].extend(teil.get("fehler", [])[:20])
+    return True
+
+
 def _sammellauf(sitzung: Callable[[], Session], *, idee_ids: list[int] | None,
                 anzahl: int | None, stufen: tuple[str, ...], anbieter: str,
                 bildordner: Path, analysieren: bool, llm: Any) -> None:
     db = sitzung()
     try:
         if analysieren:
-            offen = empfehlungen(db, idee_ids=idee_ids)["ohne_analyse"]
-            if anzahl is not None:
-                offen = offen[:max(0, min(int(anzahl) * 3, MAX_JE_LAUF))]
-            _setze(phase="analyse", analyse_offen=len(offen))
-            _setze(analyse=analysiere(db, offen, llm=llm))
+            offen = empfehlungen(db, idee_ids=idee_ids)["ohne_analyse"][:analyse_grenze(anzahl)]
+            if not _analysiere_in_bloecken(db, offen, llm):
+                _setze(phase="abgebrochen")
+                return
         vorlagen = empfehlungen(db, anzahl=anzahl, idee_ids=idee_ids)["vorlagen"]
         _setze(phase="erzeugen", gesamt=len(vorlagen), erledigt=0)
+        ohne_pruefung_in_folge = 0
         for nr, vorlage in enumerate(vorlagen, 1):
-            if stand().get("abbrechen"):
+            if _abbrechen_gewuenscht():
                 _setze(phase="abgebrochen")
                 break
             _setze(aktuell=vorlage.spruch)
@@ -659,15 +720,21 @@ def _sammellauf(sitzung: Callable[[], Session], *, idee_ids: list[int] | None,
                 ergebnis = baue_nach(db, vorlage, bildordner=bildordner, stufen=stufen,
                                      anbieter=anbieter, llm=llm)
             except kosten.BudgetErschoepft as exc:
-                _setze(phase="budget erschoepft", meldung=str(exc))
+                teil = getattr(exc, "teilergebnis", None)
+                if teil:
+                    _zaehle(teil)
+                _setze(phase="budget erschoepft", meldung=str(exc), erledigt=nr)
                 break
-            with _SPERRE:
-                _STAND["erledigt"] = nr
-                _STAND["fertig"] += len(ergebnis["designs"])
-                if ergebnis["fehler"]:
-                    _STAND["fehler"].append({"idee_id": ergebnis["idee_id"],
-                                             "spruch": ergebnis["spruch"],
-                                             "fehler": ergebnis["fehler"]})
+            ungeprueft = _zaehle(ergebnis)
+            _setze(erledigt=nr)
+            ohne_pruefung_in_folge = (ohne_pruefung_in_folge + 1
+                                      if ergebnis["designs"] and ungeprueft == len(ergebnis["designs"])
+                                      else 0)
+            if ohne_pruefung_in_folge >= UNGEPRUEFT_STOPP:
+                _setze(phase="angehalten",
+                       meldung=f"{UNGEPRUEFT_STOPP} Motive in Folge ohne Textkontrolle - "
+                               "die Lese-KI antwortet nicht. Erst pruefen, dann weiter.")
+                break
         else:
             _setze(phase="fertig")
     except Exception as exc:  # noqa: BLE001 - der Lauf meldet, statt still zu sterben
@@ -691,12 +758,16 @@ def starte(sitzung: Callable[[], Session], *, idee_ids: list[int] | None = None,
             raise RuntimeError("Es laeuft schon ein Nachbau.")
         _STAND.clear()
         _STAND.update(laeuft=True, phase="start", gesamt=0, erledigt=0, fertig=0, fehler=[],
-                      stufen=list(stufen), beginn=datetime.now().isoformat(timespec="seconds"))
+                      ungeprueft=0, stufen=list(stufen), beginn=datetime.now().isoformat(timespec="seconds"))
     argumente = dict(idee_ids=idee_ids, anzahl=anzahl, stufen=tuple(stufen), anbieter=anbieter,
                      bildordner=Path(bildordner), analysieren=analysieren, llm=llm)
     if im_hintergrund:
-        threading.Thread(target=_sammellauf, args=(sitzung,), kwargs=argumente,
-                         name="nachbau", daemon=True).start()
+        try:
+            threading.Thread(target=_sammellauf, args=(sitzung,), kwargs=argumente,
+                             name="nachbau", daemon=True).start()
+        except RuntimeError as exc:
+            _setze(laeuft=False, phase="fehler", meldung=str(exc)[:300])
+            raise
     else:
         _sammellauf(sitzung, **argumente)
     return stand()

@@ -213,6 +213,89 @@ def test_sammellauf_ohne_hintergrund(db, tmp_path):
         nachbau.starte(SessionLocal, stufen=("nah",), bildordner=tmp_path, im_hintergrund=False)
 
 
+def test_obergrenze_gilt_auch_ohne_anzahl(monkeypatch, db):
+    monkeypatch.setattr(nachbau, "MAX_JE_LAUF", 2)
+    for i in range(4):
+        _idee(db, text=f"SPRUCH NUMMER {i}", signal=i)
+    assert len(nachbau.empfehlungen(db)["vorlagen"]) == 2
+    assert nachbau.bilder_hoechstens(None, bereit=1, ohne_analyse=10) == 2
+
+
+def test_kostenvorschau_zaehlt_funde_die_erst_die_analyse_freilegt():
+    # 0 bereit, 100 unanalysiert, 20 gewuenscht: bis zu 20 Motive, nicht 0.
+    assert nachbau.bilder_hoechstens(20, bereit=0, ohne_analyse=100) == 20
+    assert nachbau.bilder_hoechstens(20, bereit=3, ohne_analyse=5) == 8
+    assert nachbau.analyse_grenze(20) == 60
+
+
+def test_ungepruefter_text_wird_gekennzeichnet_und_der_lauf_haelt_an(db, tmp_path):
+    from app.database import SessionLocal
+
+    class _Blind(_KI):
+        async def lies_motivtext(self, *, bild_uri):
+            return {"fehler": "Modell nicht erreichbar"}
+
+    for i in range(5):
+        _idee(db, text=f"SPRUCH NUMMER {i}", signal=i)
+
+    s = nachbau.starte(SessionLocal, anzahl=5, anbieter="mock", bildordner=tmp_path,
+                       analysieren=False, llm=_Blind(), im_hintergrund=False)
+
+    assert s["phase"] == "angehalten" and s["erledigt"] == nachbau.UNGEPRUEFT_STOPP
+    assert s["ungeprueft"] == nachbau.UNGEPRUEFT_STOPP
+    titel = [d.title for d in db.query(StudioDesign)]
+    assert titel and all(t.startswith("Text ungeprüft · Nachbau frei:") for t in titel)
+
+
+def test_bezahltes_bild_bleibt_wenn_die_textkontrolle_wirft(db, tmp_path):
+    class _Kaputt(_KI):
+        async def lies_motivtext(self, *, bild_uri):
+            raise RuntimeError("kaputt")
+
+    v, _ = nachbau.pruefe_idee(_idee(db))
+    design = nachbau.baue_stufe(db, v, "frei", bildordner=tmp_path, anbieter="mock", llm=_Kaputt())
+    assert design.status == "draft" and design.title.startswith("Text ungeprüft")
+
+
+def test_gescheiterte_idee_wird_als_aktion_erforderlich_gefuehrt(db, tmp_path):
+    idee = _idee(db, text="ICH GEH\nANGELN")
+    v, _ = nachbau.pruefe_idee(idee)
+    e = nachbau.baue_nach(db, v, bildordner=tmp_path, anbieter="mock",
+                          llm=_KI(gelesen=["FALSCH"]), versuche=1)
+
+    assert e["designs"] == {} and "frei" in e["fehler"]
+    db.refresh(idee)
+    assert idee.status == "neu" and "Aktion erforderlich" in idee.notiz
+    gruende = nachbau.empfehlungen(db)["ausgeschlossen"]
+    assert gruende == {"Text mehrfach falsch (Aktion erforderlich)": 1}
+
+
+def test_budget_ende_behaelt_das_fertige(db, tmp_path, monkeypatch):
+    from app.studio import kosten
+    from app.studio.generation import service as gen
+
+    echt = gen.erzeuge
+    aufrufe = {"n": 0}
+
+    def _knapp(*a, **kw):
+        aufrufe["n"] += 1
+        if aufrufe["n"] > 1:
+            raise kosten.BudgetErschoepft("Tagesbudget erschoepft")
+        return echt(*a, **kw)
+
+    monkeypatch.setattr(gen, "erzeuge", _knapp)
+    idee = _idee(db, text="BESTE\nMAMA")
+    v, _ = nachbau.pruefe_idee(idee)
+
+    with pytest.raises(kosten.BudgetErschoepft) as fehler:
+        nachbau.baue_nach(db, v, bildordner=tmp_path, stufen=("frei", "mittel"),
+                          anbieter="mock", llm=_KI())
+
+    assert list(fehler.value.teilergebnis["designs"]) == ["frei"]
+    db.refresh(idee)
+    assert idee.status == "uebernommen"
+
+
 def test_kosten_vorschau_nennt_spanne():
     k = nachbau.kosten_vorschau(vorlagen=10, stufen=("frei",), anbieter="openai")
     assert k["bilder"] == 10
@@ -241,7 +324,8 @@ def test_empfehlungen_ueber_die_schnittstelle(db, client, studio_an):
     d = antwort.json()
     assert [v["spruch"] for v in d["vorlagen"]] == ["ICH GEH ANGELN"]
     assert d["ohne_analyse"] == 1
-    assert d["kosten"]["bilder"] == 2
+    assert d["vorlagen_hoechstens"] == 2          # 1 bereit + 1, den die Analyse freilegen kann
+    assert d["kosten"]["bilder"] == 4             # zwei Stufen
     assert d["stand"]["laeuft"] is False
     assert client.get("/api/v1/studio/radar/nachbau/empfehlungen?stufen=nah").status_code == 422
     assert client.post("/api/v1/studio/radar/nachbau", json={"anzahl": 3}).status_code == 400
