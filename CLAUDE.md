@@ -143,6 +143,12 @@ benutzt.
   (Standard) und `mittel`; `nah` (fremdes Foto als Vorlage) bewusst nicht übernommen. Die
   Wortlaut-Sperre aus `umwandlung` gilt hier absichtlich nicht. Start nur mit `bestaetigt=true`
   nach Kostenansage; Sammellauf im Hintergrund, Oberfläche unter Motiv-Radar.
+- **Titel & Beschreibung nach dem Druckhelden-Regelwerk** (`app/studio/angebotstext.py`,
+  30.11.2026). Titel: Zielgruppe zuerst (4 Vorlagen), sonst Spruch zuerst (Ende rotiert),
+  langer Spruch als Stichworte, ohne Spruch rotiert die Form (Print/Bedruckt/Motiv zuerst …) –
+  fest je Motiv+Produkt. Title Case, eine Stimmung, „Witzig/Lustig" nur mit Spruch.
+  Beschreibung: Emoji-Blöcke mit rotierenden Köpfen, Pflegehinweis, Lieferumfang,
+  Versand/Fragen – **ohne** §19-Satz (regelbesteuert).
 - **Vom Motiv zum Produkt gibt es einen Weg** (`app/studio/produktweg.py`):
   Druckcheck ohne Wirkung, dann Printify-Entwurf mit Bestätigung. Der Umrechner
   sitzt zwingend dazwischen — `erstelle_produkt` prüft die Auflösung selbst

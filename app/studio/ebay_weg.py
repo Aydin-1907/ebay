@@ -423,15 +423,36 @@ def _themenwort(design: Any) -> str:
     return "" if erst.lower().startswith("geschenk") else erst
 
 
-def titel(design: Any, p: Produkt, name: str | None = None, *, abteilung: str | None = None) -> str:
-    """SEO-Titel: schoepft die 80 Zeichen von eBay aus.
+#: Fueller, die einen Spruch behaupten - ohne Spruch stehen sie nicht im Titel (Regelwerk).
+_SPRUCH_FUELLER = frozenset({"Witzig", "Lustig", "Sprüche", "Lustiger Spruch"})
+#: Fuer „Bedrucktes T-Shirt / Bedruckter Hoodie / Bedruckte Tasse".
+_GESCHLECHT = {"hoodie": "m", "tasse": "f"}
 
-    Reihenfolge nach Suchwert: Produkt, Motiv, Themenwort, Anlass und Zielgruppe, dann
-    Standardbegriffe (Fun Shirt, Geschenk, Material ...), dann der Spruch, wenn er noch
-    passt, zuletzt kurze Fueller bis zur letzten freien Stelle. Das Material steht nur
-    drin, wenn es fuer alle Farben des Angebots stimmt.
+
+def _spruch_fuer_titel(design: Any) -> str:
+    """Der Spruch auf dem Motiv - leer, wenn keiner da ist oder er weder deutsch noch englisch ist.
+
+    Quellen in dieser Reihenfolge: Nachbau (gepruefter Wortlaut), Empfehlung (``spruch``),
+    Bildanalyse (``text_woertlich``).
     """
-    from app.studio import verkaufstext
+    meta = _design_meta(design)
+    nachbau = meta.get("nachbau") if isinstance(meta.get("nachbau"), dict) else {}
+    radar = meta.get("radar") if isinstance(meta.get("radar"), dict) else {}
+    lesung = radar.get("beschreibung") if isinstance(radar.get("beschreibung"), dict) else {}
+    if str(lesung.get("sprache") or "").lower() not in ("", "de", "en"):
+        return ""      # Regelwerk: nur Deutsch und Englisch - sonst sucht niemand danach
+    zeilen = nachbau.get("spruch")
+    roh = (" ".join(str(z) for z in zeilen) if isinstance(zeilen, list) and zeilen
+           else lesung.get("spruch") or lesung.get("text_woertlich") or "")
+    return re.sub(r"\s+", " ", str(roh).replace("\\n", " ")).strip(" .")
+
+
+def titel(design: Any, p: Produkt, name: str | None = None, *, abteilung: str | None = None) -> str:
+    """SEO-Titel nach dem Regelwerk aus ``angebotstext``: Zielgruppe zuerst, Spruch zuerst,
+    sonst eine je Angebot feste Form - danach Stimmung, Anlass und Standardbegriffe bis 80
+    Zeichen. Das Material steht nur drin, wenn es fuer alle Farben des Angebots stimmt.
+    """
+    from app.studio import angebotstext, verkaufstext
 
     if not name:
         gespeichert = verkaufstext.gespeichert(design)
@@ -439,26 +460,31 @@ def titel(design: Any, p: Produkt, name: str | None = None, *, abteilung: str | 
     name = _PROMPT_REST.sub(" ", name)
     name = re.sub(r"\s{2,}", " ", name).strip(" -,.") or motivname(design)
     kern = _titel_kern(design, p, name, abteilung=abteilung)
-    spruch = _spruch(design)
-    if kern == name and spruch and len(spruch) <= _MAX_SPRUCH_IM_TITEL:
-        # Kein Anlass erkannt (Mama, Papa ...): der Spruch selbst ist der beste Suchkern.
-        # Der interne Themenname ("Kaffee-Charakter") sagt einem Kaeufer nichts.
-        kern = re.sub(r"[,.!?:;]", "", spruch)
-    elif kern == name and _themenwort(design):
-        kern = _themenwort(design)
+    themenwort = _themenwort(design)
+    if kern == name and themenwort:
+        kern = themenwort
     elif kern == "Kinder" and p.titel_wort.startswith("Kinder"):
         kern = ""
-    basis = _kurzer_titel([p.titel_wort, kern, *_seo_keywords(design, p, kern, abteilung=abteilung)])
+    spruch = _spruch_fuer_titel(design)
 
     ziel = abteilung or (p.merkmale.get("Abteilung") or [""])[0]
     material = _material_kurz(p) or ""
     fueller = [f.replace("{material}", material) for f in _TITEL_FUELLER.get(p.key, ())]
     if p.key in {"tshirt", "polo", "oversize", "hoodie"} and ziel in {"Damen", "Herren"}:
         fueller = [f for f in fueller if f not in {"Herren", "Damen", "Unisex"}]
-    themenwort = _themenwort(design)
     if themenwort:
         fueller.insert(0, themenwort)
-    return _titel_auffuellen(basis, [f for f in fueller if f])
+    # Anlass und Zielgruppe vor „Lustiger Spruch": die Stimmung nennt der Titel schon selbst.
+    anlaesse = sorted(_seo_keywords(design, p, kern, abteilung=abteilung),
+                      key=lambda a: a == "Lustiger Spruch")
+    if not spruch:
+        fueller = [f for f in fueller if f not in _SPRUCH_FUELLER]
+        anlaesse = [a for a in anlaesse if a not in _SPRUCH_FUELLER]
+    stoff = angebotstext.TitelStoff(
+        wort=p.titel_wort, geschlecht=_GESCHLECHT.get(p.key, "n"), spruch=spruch, kern=kern,
+        anlaesse=tuple(anlaesse), fueller=tuple(f for f in fueller if f),
+        kinder=p.key == "kids_tshirt", textil=p.textil)
+    return angebotstext.titel(stoff, zahl=angebotstext.rotationszahl(getattr(design, "id", 0), p.key))
 
 
 def _beschreibungs_kontext(design: Any, p: Produkt, *, abteilung: str | None = None) -> list[str]:
@@ -480,18 +506,18 @@ def _beschreibungs_kontext(design: Any, p: Produkt, *, abteilung: str | None = N
         add("Zielgruppe: Unisex Erwachsene")
 
     if re.search(r"\b(mama|mami|mutter|mutti)\b", text):
-        add("Anlass: Muttertag, Geburtstag oder Geschenk fuer Mama")
+        add("Anlass: Muttertag, Geburtstag oder Geschenk für Mama")
     if re.search(r"\b(papa|papi|vater|vati)\b", text):
-        add("Anlass: Vatertag, Geburtstag oder Geschenk fuer Papa")
+        add("Anlass: Vatertag, Geburtstag oder Geschenk für Papa")
     if re.search(r"\b(oma|grossmutter|großmutter)\b", text):
-        add("Anlass: Geburtstag oder Geschenk fuer Oma")
+        add("Anlass: Geburtstag oder Geschenk für Oma")
     if re.search(r"\b(opa|grossvater|großvater)\b", text):
-        add("Anlass: Geburtstag oder Geschenk fuer Opa")
+        add("Anlass: Geburtstag oder Geschenk für Opa")
     if re.search(r"\b(ehemann|ehefrau|mein mann|meine frau|gatte|gattin)\b", text):
         add("Anlass: Jahrestag, Geburtstag oder Partnergeschenk")
     if re.search(r"\b(weihnacht|xmas|christmas)\b", text):
         add("Anlass: Weihnachtsgeschenk")
-    if p.textil:
+    if p.textil and _spruch_fuer_titel(design):
         add("Motivart: lustiges Spruch-Shirt")
     return punkte
 
@@ -533,13 +559,14 @@ _SEO_KERN: dict[str, tuple[str, str]] = {
 }
 
 
-def _seo_block(design: Any, p: Produkt, *, abteilung: str | None = None) -> str:
+def _seo_text(design: Any, p: Produkt, *, abteilung: str | None = None) -> str:
     """Suchbegriff-Absatz: die Woerter, nach denen Kaeufer tatsaechlich suchen.
 
     Feste Standardbegriffe je Produkt (lustiges T-Shirt, Fun Shirt, Geschenkidee ...) plus
     die Suchbegriffe und Anlaesse aus der Empfehlung. Alles in Saetzen, keine Wortlisten.
+    Steht im Block „Anlass & Geschenkidee" der Beschreibung.
     """
-    ueberschrift, text = _SEO_KERN.get(p.key, _SEO_KERN["tshirt"])
+    _ueberschrift, text = _SEO_KERN.get(p.key, _SEO_KERN["tshirt"])
     ziel = abteilung or (p.merkmale.get("Abteilung") or [""])[0]
     if p.key == "tshirt" and ziel == "Damen":
         text = text.replace("für Damen und Herren", "für Damen").replace("Unisex-Passform", "Damen-Passform")
@@ -554,38 +581,39 @@ def _seo_block(design: Any, p: Produkt, *, abteilung: str | None = None) -> str:
     zusatz = ""
     if themen or anlaesse:
         zusatz = " Passt zu: " + ", ".join(dict.fromkeys(themen + anlaesse)) + "."
-    return f"<h3>{esc_html(ueberschrift)}</h3><p>{esc_html(text + zusatz)}</p>"
+    return text + zusatz
 
 
-def beschreibung(design: Any, p: Produkt, s: Settings, druck: str | None = None,
-                 verkauf: Any = None, abteilung: str | None = None) -> str:
-    from app.studio import verkaufstext
-
-    verkauf = verkauf or verkaufstext.gespeichert(design) or verkaufstext.standard(design)
-    punkte = _beschreibungs_kontext(design, p, abteilung=abteilung) + list(p.stichpunkte)
-    if p.material:
-        punkte.insert(0, f"Material: {p.material}")
+def _material_zeilen(p: Produkt) -> list[str]:
+    """„Material: ..." - je Farbe, wenn die Rohlinge sich unterscheiden."""
     if p.material_je_farbe:
         materialien: dict[str, list[str]] = {}
         for f in mockup_plan.FARBEN:
             materialien.setdefault(f.material, []).append(f.name)
         haupt = max(materialien, key=lambda m: len(materialien[m]))
-        text = f"Material: {haupt}"
         rest = [f"{', '.join(n)}: {m}" for m, n in materialien.items() if m != haupt]
-        punkte.insert(0, text + (f" ({'; '.join(rest)})" if rest else ""))
-    if p.textil:
-        punkte.append(f"Farben: {', '.join(farben(p, s))}")
-        punkte.append(f"Größen: {', '.join(groessen(p, s))}")
-    if druck:
-        punkte.append(druck)
-    punkte += ["Eigenes Motiv, auf Bestellung für dich gedruckt",
-               "Preis inkl. 19 % MwSt., Versand inklusive"]
-    liste = "".join(f"<li>{esc_html(x)}</li>" for x in punkte)
-    return (f"<h2>{esc_html(verkauf.name)} – {esc_html(p.label)}</h2>"
-            f"<p>{esc_html(verkauf.absatz)}</p>"
-            f"<ul>{liste}</ul>"
-            f"{_seo_block(design, p, abteilung=abteilung)}"
-            f"<p>Ein Motiv von {esc_html(s.ebay_marke or s.seller_name or 'uns')}.</p>")
+        return [f"Material: {haupt}" + (f" ({'; '.join(rest)})" if rest else "")]
+    return [f"Material: {p.material}"] if p.material else []
+
+
+def beschreibung(design: Any, p: Produkt, s: Settings, druck: str | None = None,
+                 verkauf: Any = None, abteilung: str | None = None) -> str:
+    """Beschreibung nach dem Regelwerk aus ``angebotstext``: Emoji-Bloecke, je Angebot andere
+    Koepfe und anderer Einstieg, Fusszeile mit Versand und Fragen - ohne § 19-Satz."""
+    from app.studio import angebotstext, verkaufstext
+
+    verkauf = verkauf or verkaufstext.gespeichert(design) or verkaufstext.standard(design)
+    stoff = angebotstext.BeschreibungsStoff(
+        name=verkauf.name, label=p.label, absatz=verkauf.absatz,
+        spruch=_spruch_fuer_titel(design),
+        material=tuple(_material_zeilen(p)), schnitt=tuple(p.stichpunkte),
+        farben=tuple(farben(p, s)) if p.textil else (),
+        groessen=tuple(groessen(p, s)) if p.textil else (),
+        druck=druck, kontext=tuple(_beschreibungs_kontext(design, p, abteilung=abteilung)),
+        geschenk=_seo_text(design, p, abteilung=abteilung), textil=p.textil,
+        marke=s.ebay_marke or s.seller_name or "uns")
+    zahl = angebotstext.rotationszahl(getattr(design, "id", 0), p.key)
+    return angebotstext.als_html(angebotstext.bloecke(stoff, zahl=zahl))
 
 
 def esc_html(wert: Any) -> str:

@@ -367,7 +367,8 @@ def test_titel_sind_verkaeuflich(db, tmp_path):
     design = _motiv(db, tmp_path)
     for p in ebay_weg.PRODUKTE.values():
         t = ebay_weg.titel(design, p)
-        assert len(t) <= 80 and t.startswith(p.titel_wort + " ")
+        # Die Form rotiert (Regelwerk Titelvielfalt) - die Ware steht drin, nicht immer vorn.
+        assert len(t) <= 80 and p.titel_wort in t
         assert "freigestellt" not in t.lower()
 
 
@@ -388,10 +389,9 @@ def test_titel_nutzt_seo_anlass_und_zielgruppe(db, tmp_path):
     titel = ebay_weg.titel(design, ebay_weg.PRODUKTE["kids_tshirt"])
 
     assert len(titel) <= 80
-    assert titel.startswith("Kinder T-Shirt Mama Papa Kinder")
-    assert "besser als" not in titel
-    assert "Kinder" in titel
-    assert "Lustiger Spruch" in titel
+    # Spruch zuerst, in Title Case; Kinderware bekommt keine Eltern-Vorlage („Mama T-Shirt ...").
+    assert titel.startswith("Mama Ist Besser Als Papa ")
+    assert "Kinder T-Shirt" in titel
     assert "Muttertaggeschenk" in titel or "Vatertaggeschenk" in titel
 
 

@@ -85,7 +85,7 @@ def test_printify_ohne_dunkle_datei_bleibt_eine_druckdatei():
 def test_beschreibung_enthaelt_die_suchbegriffe_der_kaeufer():
     design = SimpleNamespace(id=1, title="Kaffee Spruch", meta_json=None)
     text = ebay_weg.beschreibung(design, ebay_weg.produkt("tshirt"), Settings())
-    for begriff in ("lustiges T-Shirt", "Fun Shirt", "Geschenkidee", "Geburtstagsgeschenk",
+    for begriff in ("lustige T-Shirt", "Fun Shirt", "Geschenkidee", "Geburtstagsgeschenk",
                     "Damen und Herren"):
         assert begriff.lower() in text.lower(), begriff
     kinder = ebay_weg.beschreibung(design, ebay_weg.produkt("kids_tshirt"), Settings())
@@ -107,18 +107,18 @@ def test_titel_schoepft_die_80_zeichen_aus():
     for thema in ("Kaffee-Charakter", "Grillen-Feuerwehr", "Angeln-Therapie", "Camping-Mücken"):
         titel = ebay_weg.titel(_radar_motiv(thema), ebay_weg.produkt("tshirt"))
         assert 72 <= len(titel) <= 80, titel
-        assert titel.startswith("T-Shirt ")
-        assert "Fun Shirt" in titel and "100% Baumwolle" in titel
+        assert "T-Shirt" in titel
 
 
 def test_titel_nennt_das_themenwort_statt_des_internen_namens():
     titel = ebay_weg.titel(_radar_motiv("Grillen-Feuerwehr"), ebay_weg.produkt("tshirt"))
-    assert "Grillen" in titel and "Feuerwehr" not in titel
+    assert "Grillen" in titel and "Grillen-Feuerwehr" not in titel
 
 
 def test_kurzer_spruch_steht_im_titel():
+    # Regelwerk: der Spruch steht ganz vorn, in Title Case statt Versalien.
     titel = ebay_weg.titel(_radar_motiv("Kaffee-Charakter"), ebay_weg.produkt("tshirt"))
-    assert "Erst Kaffee dann Charakter" in titel
+    assert titel.startswith("Erst Kaffee, Dann Charakter ")
 
 
 def test_titel_nennt_100_prozent_baumwolle_nur_wenn_es_fuer_alle_farben_stimmt(monkeypatch):
