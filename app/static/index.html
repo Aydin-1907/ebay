@@ -1045,13 +1045,9 @@
     async function shirtigoAktion(auftragId, aktion, knopf, preis = null) {
       const betrag = preis != null ? eur(preis) : "Preis unbekannt – erst ↻ nachlesen";
       const fragen = {
-        freigeben: `Jetzt freigeben? Shirtigo druckt sofort und bucht vom Wallet ab: ${betrag}.
-
-`
+        freigeben: `Jetzt freigeben? Shirtigo druckt sofort und bucht vom Wallet ab: ${betrag}.\n\n`
           + "Danach wird die Bestellung bei eBay als verschickt markiert (die Sendungsnummer folgt, sobald Shirtigo verschickt).",
-        stornieren: "Shirtigo-Auftrag stornieren? Das geht nur, solange noch nicht gedruckt wird.
-
-"
+        stornieren: "Shirtigo-Auftrag stornieren? Das geht nur, solange noch nicht gedruckt wird.\n\n"
           + "Achtung: Ist die Bestellung bei eBay schon als verschickt markiert, bleibt das so – das musst du im Seller Hub klären.",
         "an-ebay": "Sendungsnummer an eBay melden? Die Bestellung gilt dort dann als versandt, "
           + "der Käufer bekommt die Nachverfolgung.",
