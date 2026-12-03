@@ -62,9 +62,16 @@ logger = logging.getLogger("app.studio.radar.nachbau")
 
 STUFEN = ("mittel", "frei")
 STANDARD_STUFEN = ("frei",)
-#: So oft wird eine Stufe hoechstens erzeugt, wenn der Text im Bild falsch ist. Die
-#: Grenze verhindert nur eine Endlosschleife; die Kostenbremse gilt fuer jeden Versuch.
-MAX_VERSUCHE = 4
+#: So oft wird eine Stufe hoechstens erzeugt, wenn der Text im Bild falsch ist.
+#: Betreiber 30.11.2026: „Ich gebe dir aber maximal einen Versuch. Also es muss immer
+#: für diese 4 bis 6 Cent klappen." Ein falsches Bild wird archiviert, nicht wiederholt.
+MAX_VERSUCHE = 1
+#: Laengere Sprueche treffen im ersten Versuch zu selten - sie werden gar nicht erst
+#: empfohlen, statt Geld fuer ein Bild auszugeben, das danach im Archiv landet.
+MAX_WOERTER = 8
+MAX_ZEILEN = 4
+#: Ab so vielen Buchstaben (oder mit Umlaut/ß) wird ein Wort im Prompt buchstabiert.
+BUCHSTABIEREN_AB = 8
 #: Wie aehnlich eine Spruch-Korrektur dem Gelesenen bleiben muss (0..1). Darunter hat
 #: die Text-KI nicht korrigiert, sondern umgedichtet - dann gilt das Gelesene.
 MIN_AEHNLICHKEIT = 0.8
@@ -161,6 +168,9 @@ def pruefe_idee(idee: MotivIdee) -> tuple[Vorlage | None, str]:
     if not hat_spruch(lesung):
         return None, "Figur/Serie" if str(lesung.get("figur") or "").strip() else "kein Spruch"
     zeilen = _zeilen(lesung.get("text_woertlich"))
+    woerter = len(re.findall(r"\S+", " ".join(zeilen)))
+    if woerter > MAX_WOERTER or len(zeilen) > MAX_ZEILEN:
+        return None, f"Spruch zu lang für einen Versuch ({woerter} Wörter, {len(zeilen)} Zeilen)"
     befund = (marken_schutz.pruefe_text(" ".join(zeilen), idee.fremdtitel or "",
                                         str(lesung.get("motiv") or ""))
               or marken_schutz.aus_figur(lesung.get("figur")))
@@ -302,8 +312,14 @@ def _spruchblock(zeilen: tuple[str, ...]) -> str:
         text = "; ".join(f"Zeile {i}: „{z}“" for i, z in enumerate(zeilen, 1))
     else:
         text = f"„{zeilen[0]}“" if zeilen else "„“"
+    schwer = [w for w in dict.fromkeys(re.findall(r"[A-Za-zÄÖÜäöüß]+", " ".join(zeilen)))
+              if len(w) >= BUCHSTABIEREN_AB or re.search(r"[ÄÖÜäöüß]", w)]
+    buchstabiert = (" Schreibweise Buchstabe fuer Buchstabe: "
+                    + "; ".join(f"„{w}“ = {'-'.join(w)}" for w in schwer) + ".") if schwer else ""
     return (f"Der Text des Motivs lautet woertlich - {text}. Massgeblich ist "
-            "allein dieser Wortlaut: kein Wort dazu, keines weg, keine Uebersetzung.")
+            "allein dieser Wortlaut: kein Wort dazu, keines weg, keine Uebersetzung."
+            f"{buchstabiert} Die Schrift ist gut lesbar, jeder Buchstabe klar vom "
+            "naechsten getrennt, nichts verdeckt oder angeschnitten.")
 
 
 def prompt_fuer(vorlage: Vorlage, stufe: str) -> str:
@@ -318,8 +334,9 @@ def prompt_fuer(vorlage: Vorlage, stufe: str) -> str:
                   ("Aufbau", lesung.get("komposition"))]
         text = " ".join(f"{name}: {_ohne_fototeile(wert).rstrip('.')}."
                         for name, wert in felder if _ohne_fototeile(wert))
-        return ("Druckmotiv in eigener Umsetzung nach dieser Beschreibung - die Idee "
-                f"uebernehmen, Linien und Details neu zeichnen. {text} {spruch}")
+        # Spruch ZUERST: was am Anfang steht, gewichtet das Bildmodell am staerksten.
+        return (f"{spruch} Druckmotiv in eigener Umsetzung nach dieser Beschreibung - die "
+                f"Idee uebernehmen, Linien und Details neu zeichnen. {text}")
     thema = _ohne_fototeile(lesung.get("thema"))
     zum_thema = f" zum Thema {thema}" if thema else ""
     return (f"Voellig eigenes Druckmotiv{zum_thema}. Eigene Bildidee, eigene Schrift, "

@@ -60,7 +60,8 @@ def plan(design: Any) -> EbayPlan:
     kind_signal = _hat(
         text,
         r"\b(mama|mami|papa|papi|eltern|oma|opa|patentante|patenonkel)\b.*\b(besser|lieb|cool|team)\b",
-        r"\b(kind|kinder|enkelkind|tochter|sohn|junge|maedchen|mädchen|baby)\b",
+        # „junge Erwachsene" (Zielgruppe aus der Bildanalyse) ist kein Kind.
+        r"\b(kind|kinder|enkelkind|tochter|sohn|junge(?!\s+erwachsene)|maedchen|mädchen|baby)\b",
         r"\b(mama)\b.*\b(papa)\b",
         r"\b(papa)\b.*\b(mama)\b",
     )

@@ -39,6 +39,18 @@ def test_ehemann_spruch_geht_als_frauen_signal_auf_tshirt():
     assert plan.abteilung == "Damen"
 
 
+def test_junge_erwachsene_sind_keine_kinder():
+    # 01.12.2026: „BEWARE BASS" ging als Kinder-Shirt raus, weil die Bildanalyse
+    # „Musikliebhaber, DJs, junge Erwachsene" notiert hatte.
+    plan = zielgruppe.plan(_Design(
+        "BEWARE BASS",
+        {"spruch": "BEWARE BASS", "zielgruppe": "Musikliebhaber, DJs, junge Erwachsene"},
+    ))
+
+    assert plan.produkte == ["tshirt"]
+    assert plan.abteilung == "Unisex Erwachsene"
+
+
 def test_kaffee_spruch_bleibt_im_auto_modus_tshirt():
     plan = zielgruppe.plan(_Design(
         "Ohne Kaffee ohne mich",

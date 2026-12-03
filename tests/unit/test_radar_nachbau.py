@@ -151,7 +151,8 @@ def test_baue_nach_wiederholt_bei_textfehler_und_archiviert_den_fehlversuch(db, 
     v, _ = nachbau.pruefe_idee(idee)
     ki = _KI(gelesen=["ICH CEH ANGELN", "ICH GEH\nANGELN"])
 
-    e = nachbau.baue_nach(db, v, bildordner=tmp_path, anbieter="mock", llm=ki)
+    # Neuversuche nur, wenn ausdruecklich erlaubt - Standard ist EIN Versuch.
+    e = nachbau.baue_nach(db, v, bildordner=tmp_path, anbieter="mock", llm=ki, versuche=2)
 
     designs = db.query(StudioDesign).order_by(StudioDesign.id).all()
     assert [d.status for d in designs] == ["archived", "draft"]
@@ -296,11 +297,28 @@ def test_budget_ende_behaelt_das_fertige(db, tmp_path, monkeypatch):
     assert idee.status == "uebernommen"
 
 
-def test_kosten_vorschau_nennt_spanne():
+def test_kosten_vorschau_ein_versuch_heisst_fester_preis():
+    """Betreiber 30.11.2026: „Ich gebe dir aber maximal einen Versuch" - also kein
+    Neuversuch, und die Obergrenze ist der Normalpreis."""
+    assert nachbau.MAX_VERSUCHE == 1
     k = nachbau.kosten_vorschau(vorlagen=10, stufen=("frei",), anbieter="openai")
     assert k["bilder"] == 10
-    assert 0 < k["mindestens_usd"] < k["hoechstens_usd"]
+    assert 0 < k["mindestens_usd"] == k["hoechstens_usd"]
     assert nachbau.kosten_vorschau(vorlagen=10, anbieter="mock")["bild_usd"] == 0
+
+
+def test_zu_langer_spruch_wird_fuer_einen_versuch_nicht_empfohlen(db):
+    lang = "DAS IST EIN VIEL ZU LANGER SPRUCH FUER EIN EINZIGES BILD OHNE FEHLER"
+    vorlage, grund = nachbau.pruefe_idee(_idee(db, text=lang))
+    assert vorlage is None and grund.startswith("Spruch zu lang")
+
+
+def test_prompt_nennt_spruch_zuerst_und_buchstabiert_schwere_woerter(db):
+    v, _ = nachbau.pruefe_idee(_idee(db, text="ÜBERSTUNDEN\nKÖNIGIN"))
+    p = nachbau.prompt_fuer(v, "mittel")
+    assert p.index("„ÜBERSTUNDEN“") < p.index("Bild:")
+    assert "Ü-B-E-R-S-T-U-N-D-E-N" in p and "K-Ö-N-I-G-I-N" in p
+    assert "gut lesbar" in p
 
 
 @pytest.fixture
