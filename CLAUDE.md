@@ -149,6 +149,26 @@ benutzt.
   fest je Motiv+Produkt. Title Case, eine Stimmung, „Witzig/Lustig" nur mit Spruch.
   Beschreibung: Emoji-Blöcke mit rotierenden Köpfen, Pflegehinweis, Lieferumfang,
   Versand/Fragen – **ohne** §19-Satz (regelbesteuert).
+- **Shirtigo: eBay-Bestellung per Klick** (`app/studio/shirtigo_auftrag.py`, 03.12.2026,
+  Vorbild Druckhelden). Startseite → „Letzte Bestellungen" → „An Shirtigo": legt den Auftrag
+  **angehalten** an (kostet nichts), freigegeben wird im Cockpit oder per zweitem Klick.
+  Nur T-Shirts (Rohling `SHIRTIGO_ROHLING_SKU`, Standard B&C #E190), Motiv in voller Auflösung,
+  weiße Ware mit dunkler Schrift, höchstens 3-fach vergrößert auf 150 dpi. Brustlogo-Lage
+  über `SHIRTIGO_LOGO_OFFSET_*` – beim ersten Auftrag in der Cockpit-Vorschau prüfen.
+  Ein laufender Auftrag je Bestellung, von der DB erzwungen (`uq_druckauftrag_aktiv`).
+  „An eBay melden" schickt Shirtigos Sendungsnummer an eBay (Versanddienst aus der
+  Tracking-Adresse, sonst `EBAY_SHIPPING_CARRIER_CODE`) – vorher live geprüft: Storno →
+  nichts, Nummer schon bei eBay → nur vermerkt.
+- **Liefertermine eBay ↔ Shirtigo** (`app/studio/liefertermine.py`, 03.12.2026): Startseite,
+  Spalte „Lieferzeit" als kleine Vergleichstabelle (Bestellt / Druck ab / Versand / Ankunft).
+  eBays Frist kommt je Position aus `lineItemFulfillmentInstructions` (in `positionen_json`).
+  Shirtigos API nennt keine Lieferzeit – gerechnet wird mit `SHIRTIGO_PRODUKTION_WERKTAGE`
+  (5) + `SHIRTIGO_VERSAND_WERKTAGE` (2), sichtbar als Annahme. **Maßgeblich ist nur die
+  Ankunft** (✓/✗). Mit der Freigabe des Drucks (Knopf oder ↻ nach Cockpit-Freigabe) wird die
+  eBay-Bestellung **ohne Sendungsnummer als verschickt** gemeldet (`ebay_als_verschickt`); die
+  Nummer folgt per „Sendungsnr. an eBay". Ob eBay die zweite Meldung mit Nummer annimmt, ist
+  beim ersten echten Auftrag zu prüfen. Shirtigo liefert die Sendung als EIN Objekt `shipping`.
+  Postgres-Spalten ergänzt `_postgres_spalten_ergaenzen()` in `app/database.py`.
 - **Vom Motiv zum Produkt gibt es einen Weg** (`app/studio/produktweg.py`):
   Druckcheck ohne Wirkung, dann Printify-Entwurf mit Bestätigung. Der Umrechner
   sitzt zwingend dazwischen — `erstelle_produkt` prüft die Auflösung selbst

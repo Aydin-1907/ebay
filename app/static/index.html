@@ -90,8 +90,8 @@
         </h2>
         <div class="body tight"><div class="table-scroll">
           <table>
-            <thead><tr><th></th><th>Datum</th><th>Produkt</th><th>Motiv</th><th>Status</th><th class="num">Umsatz</th></tr></thead>
-            <tbody id="heuteBestellungen"><tr><td colspan="6" class="empty">lade…</td></tr></tbody>
+            <thead><tr><th></th><th>Datum · Bestell-Nr.</th><th>Produkt</th><th>Motiv</th><th>Status</th><th class="num">Umsatz</th><th>Lieferzeit</th><th>Shirtigo</th></tr></thead>
+            <tbody id="heuteBestellungen"><tr><td colspan="8" class="empty">lade…</td></tr></tbody>
           </table>
         </div></div>
       </section>
@@ -941,6 +941,139 @@
       finally { if (knopf) { knopf.disabled = false; knopf.textContent = "Mit eBay abgleichen"; } }
     }
 
+    // -------- Shirtigo: Bestellung per Klick uebertragen --------
+    // „An Shirtigo" legt den Auftrag ANGEHALTEN an (kostet nichts, im Cockpit sichtbar).
+    // Gedruckt und bezahlt wird erst nach der Freigabe - im Shirtigo-Cockpit oder hier.
+    const SHIRTIGO_TEXT = { anlegend: "wird angelegt …", angehalten: "angehalten – im Cockpit freigeben",
+      freigegeben: "freigegeben", versandt: "versandt", storniert: "storniert" };
+    const sichereUrl = (u) => /^https?:\/\//i.test(String(u || "")) ? u : null;
+
+    function shirtigoZelle(o) {
+      const a = o.shirtigo;
+      const offen = !["cancelled", "refunded", "pending"].includes(o.status);
+      if (!a || ["storniert", "fehlgeschlagen"].includes(a.status)) {
+        const vorher = a ? `<div class="muted">zuletzt ${a.status === "storniert" ? "storniert" : "fehlgeschlagen"}</div>` : "";
+        return offen
+          ? `${vorher}<button class="btn sm" onclick="anShirtigo(${o.id}, this)" title="Druckauftrag angehalten bei Shirtigo anlegen – du bestellst danach im Cockpit">An Shirtigo</button>`
+          : `<span class="muted">–</span>`;
+      }
+      const ton = a.status === "angehalten" ? "needs_review" : a.status === "versandt" ? "shipped" : "new";
+      const teile = [`<span class="badge ${ton}">${esc(SHIRTIGO_TEXT[a.status] || a.status)}</span>`,
+        `<div class="muted">Ref. ${esc(a.referenz)}${a.preis_brutto_eur != null ? " · " + eur(a.preis_brutto_eur) : ""}</div>`];
+      const sendung = sichereUrl(a.sendung_url);
+      if (a.sendungsnummer) teile.push(sendung
+        ? `<div><a href="${esc(sendung)}" target="_blank" rel="noopener">${esc(a.sendungsnummer)}</a></div>`
+        : `<div class="muted">${esc(a.sendungsnummer)}</div>`);
+      if (a.an_ebay_gemeldet) teile.push(`<div class="muted">✓ Sendungsnr. an eBay gemeldet${a.versanddienst ? " (" + esc(a.versanddienst) + ")" : ""}</div>`);
+      else if (a.ebay_verschickt) teile.push(`<div class="muted">✓ bei eBay als verschickt markiert</div>`);
+      if (a.status === "anlegend") return teile[0];
+      const cockpit = sichereUrl(a.cockpit_url) || "https://cockpit.shirtigo.com/";
+      const preis = a.preis_brutto_eur != null ? Number(a.preis_brutto_eur) : null;
+      const knoepfe = [`<a class="btn sm" href="${esc(cockpit)}" target="_blank" rel="noopener">Cockpit</a>`,
+        `<button class="btn sm ghost" onclick="shirtigoAktion(${a.auftrag_id}, 'abgleichen', this)" title="Status und Sendungsnummer bei Shirtigo nachlesen">↻</button>`];
+      if (a.status === "angehalten") knoepfe.push(
+        `<button class="btn sm ghost" onclick="shirtigoAktion(${a.auftrag_id}, 'freigeben', this, ${preis})" title="Nur falls das Cockpit keine Freigabe anbietet: startet Druck und bucht vom Wallet ab">Freigeben</button>`);
+      if (a.sendungsnummer && !a.an_ebay_gemeldet && ["freigegeben", "versandt"].includes(a.status)) knoepfe.push(
+        `<button class="btn sm" onclick="shirtigoAktion(${a.auftrag_id}, 'an-ebay', this)" title="Shirtigos Sendungsnummer bei eBay nachtragen – der Käufer bekommt die Nachverfolgung">Sendungsnr. an eBay</button>`);
+      if (["angehalten", "freigegeben"].includes(a.status)) knoepfe.push(
+        `<button class="btn sm ghost" style="color:var(--bad)" onclick="shirtigoAktion(${a.auftrag_id}, 'stornieren', this)" title="Stornieren – nur solange Shirtigo noch nicht druckt">Storno</button>`);
+      return teile.join("") + `<div style="margin-top:4px">${knoepfe.join(" ")}</div>`;
+    }
+
+    // -------- Lieferzeit: eBay-Frist gegen Shirtigo (app/studio/liefertermine.py) --------
+    // Kleine Vergleichstabelle: Zeilen Bestellt/Versand/Ankunft, Spalten eBay | Shirtigo | ✓/✗.
+    // Das Zeichen steht nur an der Ankunft - die ist massgeblich (Betreiber, 03.12.2026).
+    // Gerechnet wird mit Shirtigos ungünstigstem Fall; passt der, passt es.
+    const FRIST_CSS = "border-collapse:collapse;font-size:.85em;white-space:nowrap";
+    const FRIST_TD = "padding:2px 8px 2px 0;border:0";
+    function termineZelle(o) {
+      const t = o.termine;
+      if (!t) return `<span class="muted">–</span>`;
+      const tag = (iso) => iso ? new Date(String(iso).length === 10 ? iso + "T12:00:00" : iso)
+        .toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit" }) : "–";
+      const e = t.ebay || {}, s = t.shirtigo;
+      const zeichen = (ok) => ok === true ? `<b style="color:var(--ok)">✓</b>`
+        : ok === false ? `<b style="color:var(--bad)">✗</b>` : "";
+      const vergleich = (shirtigo, ebay) => shirtigo && ebay ? shirtigo <= ebay : null;
+      const zelle = (inhalt, ton) => `<td style="${FRIST_TD}${ton ? ";color:" + ton : ""}">${inhalt}</td>`;
+      const ankunftEbay = e.lieferung_von && e.lieferung_bis && e.lieferung_von !== e.lieferung_bis
+        ? `${tag(e.lieferung_von)} – ${tag(e.lieferung_bis)}` : tag(e.lieferung_bis || e.lieferung_von);
+      const kopf = (shirtigoTitel) => `<tr>${zelle("")}${zelle("<b>eBay</b>")}${zelle(`<b>${shirtigoTitel}</b>`)}${zelle("")}</tr>`;
+      if (!s) {
+        return `<table style="${FRIST_CSS}">${kopf("Shirtigo")}
+          <tr>${zelle("Bestellt", "var(--muted)")}${zelle(tag(o.ordered_at))}${zelle("–")}${zelle("")}</tr>
+          <tr>${zelle("Versand", "var(--muted)")}${zelle(tag(e.versand_bis))}${zelle("–")}${zelle("")}</tr>
+          </table><div class="muted" style="font-size:.8em">${esc((t.gruende || []).join(" "))}</div>`;
+      }
+      // Massgeblich ist nur die Ankunft: bei eBay gilt die Bestellung schon mit der Freigabe als verschickt.
+      const ankunftOk = vergleich(s.ankunft_bis, e.lieferung_bis);
+      const shirtigoTitel = s.vorschau ? "Shirtigo <span class=\"muted\">(heute bestellt)</span>" : "Shirtigo";
+      const rot = (ok) => ok === false ? "var(--bad)" : "";
+      const druck = !s.vorschau && !s.versandt
+        ? `<tr>${zelle("Druck ab", "var(--muted)")}${zelle("–")}${zelle(tag(s.produktion_ab)
+            + (o.shirtigo && o.shirtigo.status === "angehalten" ? " <span class=\"muted\">(nach Freigabe)</span>" : ""))}${zelle("")}</tr>` : "";
+      return `<table style="${FRIST_CSS}" title="${esc(t.annahme || "")}">${kopf(shirtigoTitel)}
+        <tr>${zelle("Bestellt", "var(--muted)")}${zelle(tag(o.ordered_at))}${zelle(s.vorschau ? "–" : tag(s.bestellt_am))}${zelle("")}</tr>
+        ${druck}
+        <tr>${zelle("Versand", "var(--muted)")}${zelle("bis " + tag(e.versand_bis))}${zelle((s.versandt ? "am " : "bis ") + tag(s.versand_bis), "var(--muted)")}${zelle("")}</tr>
+        <tr>${zelle("Ankunft", "var(--muted)")}${zelle(ankunftEbay)}${zelle("bis " + tag(s.ankunft_bis), rot(ankunftOk))}${zelle(zeichen(ankunftOk))}</tr>
+        </table><div class="muted" style="font-size:.75em">${esc(t.annahme || "")}${s.versandt ? " · Versand echt" : ""}</div>`;
+    }
+
+    async function anShirtigo(orderId, knopf) {
+      knopf.disabled = true;
+      try {
+        const v = await api("GET", `/api/v1/shirtigo/bestellungen/${orderId}`);
+        if (v.sperre) { toast(v.sperre, true); return; }
+        if (v.lieferung_fehlt && v.lieferung_fehlt.length) {
+          toast("Lieferadresse unvollständig: " + v.lieferung_fehlt.join(", ") + " fehlt", true); return; }
+        const fehlt = (v.positionen || []).filter(p => !p.lieferbar);
+        if (fehlt.length) {
+          toast("Bei Shirtigo nicht lieferbar: " + fehlt.map(p => `${p.farbe} / ${p.groesse}`).join(", "), true); return; }
+        const liste = (v.positionen || []).map(p => `• ${p.menge}× ${p.farbe} / ${p.groesse} (${p.sku})`).join("\n");
+        if (!confirm(`Bestellung ${v.ebay_order_id} an Shirtigo übertragen?\n\n${liste}\nLand: ${v.land}\n\n`
+            + "Der Auftrag wird ANGEHALTEN angelegt – das kostet noch nichts. Danach im Shirtigo-Cockpit "
+            + "Druckvorschau prüfen und bestellen.")) return;
+        knopf.textContent = "überträgt …";
+        const a = await api("POST", `/api/v1/shirtigo/bestellungen/${orderId}`, { bestaetigt: true });
+        toast(`An Shirtigo übertragen (Ref. ${a.referenz}) – jetzt im Cockpit prüfen und bestellen`);
+        await loadOverview(false);
+      } catch (e) { /* api() hat gemeldet */ }
+      finally { knopf.disabled = false; }
+    }
+
+    async function shirtigoAktion(auftragId, aktion, knopf, preis = null) {
+      const betrag = preis != null ? eur(preis) : "Preis unbekannt – erst ↻ nachlesen";
+      const fragen = {
+        freigeben: `Jetzt freigeben? Shirtigo druckt sofort und bucht vom Wallet ab: ${betrag}.
+
+`
+          + "Danach wird die Bestellung bei eBay als verschickt markiert (die Sendungsnummer folgt, sobald Shirtigo verschickt).",
+        stornieren: "Shirtigo-Auftrag stornieren? Das geht nur, solange noch nicht gedruckt wird.
+
+"
+          + "Achtung: Ist die Bestellung bei eBay schon als verschickt markiert, bleibt das so – das musst du im Seller Hub klären.",
+        "an-ebay": "Sendungsnummer an eBay melden? Die Bestellung gilt dort dann als versandt, "
+          + "der Käufer bekommt die Nachverfolgung.",
+      };
+      if (fragen[aktion] && !confirm(fragen[aktion])) return;
+      knopf.disabled = true;
+      try {
+        const antwort = await api("POST", `/api/v1/shirtigo/auftraege/${auftragId}/${aktion}`,
+                  fragen[aktion] ? { bestaetigt: true } : undefined);
+        if (antwort && antwort.ebay_hinweis) { toast(antwort.ebay_hinweis, true); await loadOverview(false); return; }
+        if (aktion === "stornieren" && antwort && (antwort.ebay_verschickt || antwort.an_ebay_gemeldet)) {
+          toast("Storniert – ACHTUNG: bei eBay ist die Bestellung schon als verschickt markiert. "
+            + "Bitte im Seller Hub klären (Käufer informieren / erstatten).", true);
+          await loadOverview(false); return; }
+        toast({ freigeben: "Freigegeben – Shirtigo druckt, bei eBay als verschickt markiert", stornieren: "Storniert",
+                abgleichen: "Stand bei Shirtigo nachgelesen",
+                "an-ebay": "Sendungsnummer an eBay gemeldet" }[aktion]);
+        await loadOverview(false);
+      } catch (e) { /* api() hat gemeldet */ }
+      finally { knopf.disabled = false; }
+    }
+
     async function loadOverview(abgleichen = true) {
       if (abgleichen) bestellungenAbgleichen(false);
       try {
@@ -974,8 +1107,10 @@
                 <td>${datum}<div class="muted">${esc(o.external_id)}</div></td><td>${produkt}</td>
                 <td>${links || '<span class="muted">kein Motiv verknüpft</span>'}</td>
                 <td><span class="badge ${esc(o.status)}">${esc(statusText(o.status))}</span></td>
-                <td class="num">${eur(o.sale_total_eur)}</td></tr>`; }).join("")
-          : `<tr><td colspan="6" class="empty">Noch keine Bestellungen.</td></tr>`;
+                <td class="num">${eur(o.sale_total_eur)}</td>
+                <td>${termineZelle(o)}</td>
+                <td>${shirtigoZelle(o)}</td></tr>`; }).join("")
+          : `<tr><td colspan="8" class="empty">Noch keine Bestellungen.</td></tr>`;
       } catch (e) {
         $("heuteAufgaben").innerHTML = `<div class="empty">Daten nicht abrufbar.</div>`;
       }

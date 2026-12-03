@@ -125,10 +125,19 @@ def _positionen(db: Session, x: PodOrder) -> list[dict]:
 
 
 def _bestellung(db: Session, x: PodOrder) -> dict:
+    from app.studio import liefertermine, shirtigo_auftrag
+
+    s = get_settings()
+    positionen = _positionen(db, x)
+    auftrag = shirtigo_auftrag.fuer_bestellung(db, x.id)
     return {"id": x.id, "channel": x.channel, "external_id": x.external_id, "status": x.status,
             "sale_total_eur": x.sale_total_eur, "fulfillment_cost_eur": x.fulfillment_cost_eur,
             "ordered_at": x.ordered_at.isoformat() if x.ordered_at else None,
-            "titel": x.note, "positionen": _positionen(db, x)}
+            "titel": x.note, "positionen": positionen, "shirtigo": auftrag,
+            "termine": liefertermine.fuer_bestellung(
+                positionen, auftrag, heute=datetime.now(liefertermine.BERLIN).date(),
+                produktion_werktage=s.shirtigo_produktion_werktage,
+                versand_werktage=s.shirtigo_versand_werktage, bestellstatus=x.status)}
 
 
 @router.get("/orders/{order_id}/motiv")

@@ -18,7 +18,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import DateTime, ForeignKey, Index, String, Text
+from sqlalchemy import DateTime, ForeignKey, Index, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -264,3 +264,52 @@ class StudioAngebotOption(TimestampMixin, Base):
     preis_eur: Mapped[Optional[float]] = mapped_column()
     farben_aus: Mapped[Optional[str]] = mapped_column(Text)
     groessen_aus: Mapped[Optional[str]] = mapped_column(Text)
+
+
+#: Zustaende eines Druckauftrags, die einen zweiten fuer dieselbe Bestellung sperren.
+DRUCKAUFTRAG_AKTIV = ("anlegend", "angehalten", "freigegeben", "versandt")
+DRUCKAUFTRAG_AKTIV_SQL = "status IN (" + ", ".join(f"'{s}'" for s in DRUCKAUFTRAG_AKTIV) + ")"
+
+
+class StudioDruckauftrag(TimestampMixin, Base):
+    """Ein Druckauftrag bei Shirtigo zu EINER eBay-Bestellung (``pod_orders``).
+
+    Entsteht ANGEHALTEN (``status="angehalten"``) - das kostet nichts. Gedruckt und
+    bezahlt wird erst nach der Freigabe im Shirtigo-Cockpit oder per Knopf
+    (Eiserne Regel 1). Geloescht wird nie; ein storniertes Stueck bleibt als Spur.
+    Kundendaten stehen hier NICHT - die gehen nur an Shirtigo.
+    """
+
+    __tablename__ = "studio_druckauftraege"
+    # Hoechstens EIN laufender Auftrag je Bestellung - von der Datenbank erzwungen, nicht nur
+    # vorher geprueft: zwei schnelle Klicks kamen sonst beide durch die Pruefung (Review 03.12.2026).
+    __table_args__ = (
+        Index("idx_druckauftrag_bestellung", "pod_order_id", "status"),
+        Index("uq_druckauftrag_aktiv", "pod_order_id", unique=True,
+              sqlite_where=text(DRUCKAUFTRAG_AKTIV_SQL), postgresql_where=text(DRUCKAUFTRAG_AKTIV_SQL)),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    pod_order_id: Mapped[int] = mapped_column(ForeignKey("pod_orders.id"), nullable=False)
+    ebay_order_id: Mapped[Optional[str]] = mapped_column(String(120))
+    # Leer, solange der Auftrag noch angelegt wird (``anlegend``).
+    referenz: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    # anlegend | angehalten | freigegeben | versandt | storniert | fehlgeschlagen
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="angehalten")
+    positionen: Mapped[Optional[str]] = mapped_column(Text)        # JSON: SKU, Menge, Druck
+    preis_brutto_eur: Mapped[Optional[float]] = mapped_column()
+    shirtigo_status: Mapped[Optional[str]] = mapped_column(String(60))
+    sendungsnummer: Mapped[Optional[str]] = mapped_column(String(120))
+    sendung_url: Mapped[Optional[str]] = mapped_column(String(1024))
+    freigegeben_am: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    storniert_am: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    abgeglichen_am: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    # Versandmeldung an eBay: wann und mit welchem Versanddienst-Code (DHL, DPD ... / Other).
+    an_ebay_gemeldet_am: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    versanddienst: Mapped[Optional[str]] = mapped_column(String(40))
+    # Wann Shirtigo das Paket uebergeben hat (aus ``shipping.updated_at`` bei is_shipped) -
+    # Grundlage fuer den Abgleich mit eBays Versand- und Lieferfrist (liefertermine.py).
+    versandt_am: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    # Wann die eBay-Bestellung (noch ohne Sendungsnummer) als verschickt gemeldet wurde -
+    # das passiert mit der Freigabe des Drucks. Die Nummer folgt mit ``an_ebay_gemeldet_am``.
+    ebay_verschickt_am: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))

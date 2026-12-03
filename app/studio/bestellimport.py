@@ -81,9 +81,13 @@ def _position(pos: dict) -> dict:
     farbe = None
     if code:
         farbe = next((f.name for f in mockup_plan.FARBEN if f.hersteller.replace(" ", "") == code), code)
+    from app.studio import liefertermine
+
     return {"titel": str(pos.get("title") or ""), "menge": int(pos.get("quantity") or 1), "sku": sku,
             "design_id": design_id, "produktart": produktart, "farbcode": code, "farbe": farbe,
-            "groesse": m.group(4) if m else None}
+            "groesse": m.group(4) if m else None,
+            # eBays Frist je Position: versand_bis, lieferung_von, lieferung_bis (ISO, roh).
+            **liefertermine.aus_ebay_position(pos)}
 
 
 def _angebot(db: Session, positionen: list[dict]) -> int | None:

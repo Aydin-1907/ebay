@@ -117,6 +117,9 @@ from app.studio.router import router as studio_router
 app.include_router(studio_router)
 from app.pod_router import router as pod_router
 app.include_router(pod_router)
+# Shirtigo: Bestellungen per Klick angehalten uebertragen (Druck erst nach Freigabe).
+from app.studio.shirtigo_router import router as shirtigo_router
+app.include_router(shirtigo_router)
 from app.jarvis_router import router as jarvis_router
 app.include_router(jarvis_router)
 

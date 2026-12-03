@@ -102,6 +102,25 @@ def init_db() -> None:
     Base.metadata.create_all(bind=engine)
     if settings.database_url.startswith("sqlite"):
         _sqlite_add_missing_columns()
+    elif settings.database_url.startswith("postgresql"):
+        _postgres_spalten_ergaenzen()
+
+
+#: Spalten, die nach dem ersten Anlegen einer Postgres-Tabelle dazukamen. ``create_all``
+#: legt nur fehlende TABELLEN an; jede neue Spalte einer bestehenden Tabelle gehoert hier
+#: hinein (additiv, mehrfach ausfuehrbar).
+_POSTGRES_SPALTEN = (
+    ("studio_druckauftraege", "versandt_am", "TIMESTAMP WITH TIME ZONE"),   # 03.12.2026
+    ("studio_druckauftraege", "ebay_verschickt_am", "TIMESTAMP WITH TIME ZONE"),   # 03.12.2026
+)
+
+
+def _postgres_spalten_ergaenzen() -> None:
+    from sqlalchemy import text
+
+    with engine.begin() as conn:
+        for tabelle, spalte, typ in _POSTGRES_SPALTEN:
+            conn.execute(text(f'ALTER TABLE "{tabelle}" ADD COLUMN IF NOT EXISTS "{spalte}" {typ}'))
 
 
 def _sqlite_add_missing_columns() -> None:

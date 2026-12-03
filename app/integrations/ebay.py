@@ -190,10 +190,11 @@ class MockEbayClient(EbayClient):
                            vat_percentage: Optional[float] = None) -> str:
         return f"offer_{self._seed(sku) % 1_000_000_000}"
 
-    async def create_shipping_fulfillment(self, ebay_order_id: str, *, tracking_number: str,
+    async def create_shipping_fulfillment(self, ebay_order_id: str, *,
+                                          tracking_number: Optional[str],
                                           line_items: list[dict], carrier_code: Optional[str] = None,
                                           shipped_date: Optional[str] = None) -> str:
-        return f"ful_{self._seed(ebay_order_id + tracking_number) % 1_000_000}"
+        return f"ful_{self._seed(ebay_order_id + (tracking_number or '')) % 1_000_000}"
 
     async def get_shipping_fulfillments(self, ebay_order_id: str) -> list[dict]:
         return []
@@ -1351,6 +1352,14 @@ class RealEbayClient(EbayClient):
         cs = (data or {}).get("cancelStatus") or {}
         return cs.get("cancelState") or cs.get("state")
 
+    async def get_order_raw(self, ebay_order_id: str) -> dict:
+        """Die ganze Bestellung, wie eBay sie liefert (lineItems, cancelStatus,
+        orderFulfillmentStatus) - NUR lesen. Gebraucht fuer die Versandmeldung des
+        Druckdienstleisters: die lineItemIds stehen nur hier."""
+        data = await self._get_json(f"{self._ful}/order/{ebay_order_id}",
+                                    headers=await self._auth_headers())
+        return data if isinstance(data, dict) else {}
+
     @staticmethod
     def _parse_order(payload: dict) -> EbayOrder:
         total = (payload.get("pricingSummary") or {}).get("total") or {}
@@ -1396,22 +1405,25 @@ class RealEbayClient(EbayClient):
         return out[:max_orders]
 
     async def create_shipping_fulfillment(self, ebay_order_id: str, *,
-                                          tracking_number: str,
+                                          tracking_number: Optional[str],
                                           line_items: list[dict],
                                           carrier_code: Optional[str] = None,
                                           shipped_date: Optional[str] = None) -> str:
-        """createShippingFulfillment: Sendungsnummer an eBay melden -> Order gilt als versandt.
+        """createShippingFulfillment: Order bei eBay als versandt melden.
 
         POST /sell/fulfillment/v1/order/{orderId}/shipping_fulfillment (Erfolg 201,
         fulfillmentId im Location-Header). `line_items` = [{"lineItemId","quantity"}].
+        Ohne ``tracking_number`` gehen auch Versanddienst und Nummer nicht mit - eBay
+        verlangt den Dienst nur zusammen mit einer Nummer.
         """
         headers = await self._auth_headers(content=True)
         body: dict = {
             "lineItems": [{"lineItemId": li["lineItemId"],
                            "quantity": int(li.get("quantity") or 1)} for li in line_items],
-            "shippingCarrierCode": carrier_code or self.settings.ebay_shipping_carrier_code,
-            "trackingNumber": tracking_number,
         }
+        if tracking_number:
+            body["shippingCarrierCode"] = carrier_code or self.settings.ebay_shipping_carrier_code
+            body["trackingNumber"] = tracking_number
         if shipped_date:
             body["shippedDate"] = shipped_date
         try:

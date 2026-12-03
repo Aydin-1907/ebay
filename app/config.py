@@ -459,6 +459,24 @@ class Settings(BaseSettings):
     # 28.11.2026). Leer = ``llm_model``. Gilt nur bei LLM_PROVIDER=openai.
     nachbau_lesemodell: str = "gpt-4o"
 
+    # --- Shirtigo (Druck & Versand eigener Motive) ---
+    # Schluessel aus dem Shirtigo-Cockpit. Ohne ihn bleibt der Knopf „An Shirtigo" stumm.
+    shirtigo_api_key: str = ""
+    # Rohling, auf den T-Shirt-Bestellungen gedruckt werden (B&C #E190 = TU03T).
+    shirtigo_rohling_sku: str = "TU03T"
+    # Brustlogo (Icon-Motive): Lage in mm, wie Shirtigo sie misst. Die Doku nennt weder
+    # den Bezugspunkt von offset_top noch die Richtung von offset_center - beim ERSTEN
+    # Auftrag in der Cockpit-Vorschau pruefen und hier anpassen (z. B. -130 fuer die
+    # andere Seite). Vorgabe aus den Massen des Betreibers (30.11.2026): Mitte 12 cm
+    # unter dem Kragen, Aussenkante 10 cm vor der Aermelnaht, 5 cm breit.
+    shirtigo_logo_offset_top_mm: int = 95
+    shirtigo_logo_offset_center_mm: int = 130
+    # Lieferzeit fuer den Abgleich mit eBays Versand-/Lieferfrist (liefertermine.py).
+    # Shirtigos API nennt keine; Vorgabe = Obergrenze der Anbieterangabe (2-5 Werktage
+    # Produktion) plus DHL-Kleinpaket. Gerechnet wird mit dem ungünstigsten Fall.
+    shirtigo_produktion_werktage: int = 5
+    shirtigo_versand_werktage: int = 2
+
     # --- Belegablage ---
     invoice_storage: str = "local"
     invoice_dir: str = "./data/invoices"
